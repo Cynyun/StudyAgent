@@ -1,0 +1,20 @@
+[project]
+name = "studyagent"
+version = "0.2.0"
+description = "基于大语言模型与工具调用的智能学习助理 Agent（实验三）"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "openai>=1.40",
+    "python-dotenv>=1.2.4",
+]
+
+[project.scripts]
+studyagent = "app.main:main"
+
+[dependency-groups]
+dev = ["pytest>=8.0"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
