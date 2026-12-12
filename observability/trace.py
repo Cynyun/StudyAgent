@@ -30,9 +30,12 @@ def current() -> TraceContext:
     return _current.get()
 
 
-def new_trace() -> str:
-    """开启新的 trace（进程启动或新会话），返回 trace_id。"""
-    ctx = TraceContext()
+def new_trace(trace_id: str | None = None) -> str:
+    """开启新的 trace（进程启动或新会话），返回 trace_id。
+
+    Web 层在每轮开始时传入会话固定 trace_id，避免线程池复用导致多个会话串 trace。
+    """
+    ctx = TraceContext() if not trace_id else TraceContext(trace_id=trace_id)
     _current.set(ctx)
     return ctx.trace_id
 

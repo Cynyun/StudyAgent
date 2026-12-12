@@ -1,0 +1,15 @@
+{"id":"R01","query":"TCP 为什么需要三次握手","doc_id":"net101-tcp","section":"3.2"}
+{"id":"R02","query":"TCP 四次挥手的过程","doc_id":"net101-tcp","section":"3.3"}
+{"id":"R03","query":"TCP 拥塞控制怎么做","doc_id":"net101-tcp","section":"3.5"}
+{"id":"R04","query":"AVL 树的四种旋转","doc_id":"cs101-avl-tree","section":"3.3"}
+{"id":"R05","query":"AVL 树的平衡因子怎么算","doc_id":"cs101-avl-tree","section":"3.2"}
+{"id":"R06","query":"AVL 树的时间复杂度","doc_id":"cs101-avl-tree","section":"3.4"}
+{"id":"R07","query":"洛必达法则的使用条件","doc_id":"math101-derivative","section":"2.4"}
+{"id":"R08","query":"导数的定义是什么","doc_id":"math101-derivative","section":"2.1"}
+{"id":"R09","query":"常用的求导法则有哪些","doc_id":"math101-derivative","section":"2.3"}
+{"id":"R10","query":"论文主题句怎么写","doc_id":"eng101-essay","section":"5.2"}
+{"id":"R11","query":"引用和抄袭的区别","doc_id":"eng101-essay","section":"5.6"}
+{"id":"R12","query":"段落展开的写法","doc_id":"eng101-essay","section":"5.3"}
+{"id":"R13","query":"如何做红烧肉","doc_id":null,"section":null}
+{"id":"R14","query":"量子纠缠的贝尔不等式","doc_id":null,"section":null}
+{"id":"R15","query":"今天天气怎么样","doc_id":null,"section":null}

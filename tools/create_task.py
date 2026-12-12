@@ -5,6 +5,7 @@ from datetime import datetime
 from typing import Any
 
 from safety.confirmation import GateError
+from tools.dates import parse_due_at
 from safety.policy import Policy
 from services.task_service import create_task as create_task_row
 from tools.models import ToolContext, ToolError
@@ -43,26 +44,9 @@ SCHEMA = {
 }
 
 _GUIDE_NO_APPROVAL = (
-    "还没有得到你的确认，我不会写入。请先把计划展示给用户，"
-    "等用户明确说“确认”之后再调用我。"
+    "这次创建尚未确认，已作为待确认项登记。请先把要创建的条目录给用户，"
+    "等用户一次“确认”后系统会重放；不要要求用户逐条再确认。"
 )
-
-
-def _parse_due_at(raw: str | None, now: datetime) -> tuple[str | None, str | None]:
-    if not raw:
-        return None, None
-    text = raw.strip()
-    try:
-        parsed = datetime.fromisoformat(text)
-    except ValueError:
-        raise ToolError(
-            "E_VALIDATION",
-            f"看不懂时间“{raw}”，请用 ISO-8601 格式，例如 2026-12-10T23:59:00+08:00",
-            "due_at",
-        )
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=now.tzinfo)
-    return parsed.isoformat(timespec="seconds"), parsed.date().isoformat()
 
 
 def handle(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
@@ -73,7 +57,7 @@ def handle(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
         raise ToolError("E_NOT_APPROVED", _GUIDE_NO_APPROVAL)
 
     now = ctx.now()
-    due_at, due_date = _parse_due_at(args.get("due_at"), now)
+    due_at, due_date = parse_due_at(args.get("due_at"), now)
     priority = args.get("priority") or "medium"
 
     due_dt = datetime.fromisoformat(due_at) if due_at else None

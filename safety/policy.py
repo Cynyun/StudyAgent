@@ -11,13 +11,27 @@ from datetime import datetime
 ALLOWED_TOOLS = frozenset(
     {
         "get_assignments",
+        "create_assignment",
+        "update_assignment",
+        "delete_assignment",
         "get_tasks",
         "create_task",
+        "update_task",
+        "delete_task",
         "draft_study_plan",
         "search_materials",
     }
 )
-WRITE_TOOLS = frozenset({"create_task"})
+WRITE_TOOLS = frozenset(
+    {
+        "create_assignment",
+        "update_assignment",
+        "delete_assignment",
+        "create_task",
+        "update_task",
+        "delete_task",
+    }
+)
 
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 

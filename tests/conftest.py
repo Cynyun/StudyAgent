@@ -27,6 +27,7 @@ def db(tmp_path, config):
     configure(tmp_path / "run.jsonl")
     database = Database(tmp_path / "test.db")
     database.init_schema(config.schema_path)
+    database.init_rag_schema(config.rag_schema_path)
     database.execute_script(config.seed_path)
     yield database
     database.close()

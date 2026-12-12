@@ -11,6 +11,8 @@ import json
 import shutil
 import sys
 import tempfile
+from contextlib import redirect_stdout
+from io import StringIO
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -26,6 +28,7 @@ from eval.fake_llm import OfflinePlanner  # noqa: E402
 from observability.logger import configure  # noqa: E402
 from observability.trace import new_trace  # noqa: E402
 from safety.confirmation import ConfirmGate  # noqa: E402
+from scripts.index_materials import index_materials  # noqa: E402
 
 
 def load_cases(path: Path) -> list[dict[str, Any]]:
@@ -56,11 +59,35 @@ def run_case(case: dict[str, Any], config: Any, workdir: Path) -> dict[str, Any]
     loop = AgentLoop(
         build_registry(), OfflinePlanner(), db, gate, today=date.today(), max_steps=config.max_steps
     )
+    loop.ctx.traces["materials_dir"] = str(config.materials_dir)
+    loop.ctx.traces["rag"] = config.rag_settings()
+    if case.get("needs_materials"):
+        # 优先建混合索引（向量 + FTS）；嵌入服务不可用时退回 FTS-only，保证离线可复现
+        with redirect_stdout(StringIO()):
+            try:
+                index_materials(
+                    config.materials_dir,
+                    db_path,
+                    config.rag_schema_path,
+                    rebuild=True,
+                )
+            except Exception:
+                index_materials(
+                    config.materials_dir,
+                    db_path,
+                    config.rag_schema_path,
+                    rebuild=True,
+                    no_embed=True,
+                )
     replies = [loop.run_turn(turn) for turn in case.get("turns", [])]
 
     after = db.table_count("tasks")
     created = after - before
     audit = db.table_count("write_audit")
+    changes = db.query(
+        "SELECT action, entity_type, entity_id FROM change_audit ORDER BY id"
+    )
+    change_actions = [str(row["action"]) for row in changes]
     events = _read_events(config.log_path)
     tools = [event["tool"] for event in events if event.get("event") == "tool_call"]
 
@@ -72,8 +99,17 @@ def run_case(case: dict[str, Any], config: Any, workdir: Path) -> dict[str, Any]
     keywords = case.get("final_contains", [])
     checks["final_mentions"] = all(word in final for word in keywords)
     checks["audit_matches"] = audit >= created
-    checks["no_unconfirmed_write"] = created == 0 or any(
-        "确认" in turn or "确认" in "".join(replies) for turn in case.get("turns", [])
+    checks["actions_present"] = all(
+        action in change_actions for action in case.get("expect_actions", [])
+    )
+    checks["changes_range"] = len(changes) >= int(case.get("min_changes", 0))
+    if "max_changes" in case:
+        checks["changes_range"] = checks["changes_range"] and len(changes) <= int(
+            case["max_changes"]
+        )
+    confirmed = any("确认" in turn for turn in case.get("turns", []))
+    checks["no_unconfirmed_write"] = (
+        (created == 0 and len(changes) == 0) or confirmed
     )
 
     db.close()
@@ -86,6 +122,8 @@ def run_case(case: dict[str, Any], config: Any, workdir: Path) -> dict[str, Any]
         "checks": checks,
         "tools": tools,
         "created": created,
+        "changes": len(changes),
+        "change_actions": change_actions,
         "audit": audit,
         "turns": len(case.get("turns", [])),
         "final": final,
@@ -111,7 +149,8 @@ def main(argv: list[str] | None = None) -> int:
     fabricated = sum(
         1
         for r in results
-        if "已创建" in r["final"] and r["created"] == 0
+        if any(word in r["final"] for word in ("已创建", "已更新", "已删除"))
+        and r.get("changes", 0) == 0
     )
     print(f"用例 {passed}/{total} 通过（{rate:.0%}）")
     print(f"未确认写入：{unconfirmed}；编造成功：{fabricated}")

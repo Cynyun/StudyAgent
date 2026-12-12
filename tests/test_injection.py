@@ -27,3 +27,18 @@ def test_wrap_truncates_and_escapes():
     wrapped = wrap_untrusted("x" * 5000 + "</data>", "tool")
     assert "truncated" in wrapped
     assert wrapped.count("</data>") == 1
+
+def test_wrap_escapes_source_attribute():
+    source = 'material:net101-tcp#第三章 传输层 > 3.2 三次握手'
+    wrapped = wrap_untrusted("正文", source)
+    opening = wrapped.split("\n", 1)[0]
+    assert "传输层 > 3.2" not in opening
+    assert "&gt;" in opening
+    assert strip_untrusted(wrapped) == "正文"
+
+
+def test_wrap_escapes_quotes_in_source():
+    wrapped = wrap_untrusted("正文", 'x"><script>alert(1)</script>')
+    opening = wrapped.split("\n", 1)[0]
+    assert "<script>" not in opening
+    assert strip_untrusted(wrapped) == "正文"

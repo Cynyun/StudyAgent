@@ -1,0 +1,86 @@
+{
+  "version": 2,
+  "updated_at": "2026-12-10",
+  "tools": [
+    {
+      "name": "get_assignments",
+      "title": "查询作业",
+      "description": "按课程、截止日期或编号查询作业，数据来自 SQLite。",
+      "write": false,
+      "prompt": "帮我查一下我下周有哪些作业，按截止日期排好。",
+      "examples": ["我下周有哪些作业", "高等数学还有哪些作业"]
+    },
+    {
+      "name": "create_assignment",
+      "title": "新增作业",
+      "description": "新增一条课程作业，需要先展示内容并得到确认。",
+      "write": true,
+      "prompt": "帮我新增一条作业：数据结构实验四，截止 12 月 18 日 23:59，预计 150 分钟。请先列出内容让我确认。",
+      "examples": ["新增一条作业：计算机网络实验三，周五截止"]
+    },
+    {
+      "name": "update_assignment",
+      "title": "修改作业",
+      "description": "修改作业的课程、标题、类型、截止时间或预计用时。",
+      "write": true,
+      "prompt": "把作业 #3 的截止时间改到 12 月 20 日 23:59，先告诉我改了什么再等我确认。",
+      "examples": ["把高等数学作业的截止时间往后挪一天"]
+    },
+    {
+      "name": "delete_assignment",
+      "title": "删除作业",
+      "description": "软删除一条作业，必须得到“确认删除”。",
+      "write": true,
+      "prompt": "我要删除作业 #4，请先列出是哪一条，等我确认删除。",
+      "examples": ["删除作业 #4"]
+    },
+    {
+      "name": "get_tasks",
+      "title": "查询待办",
+      "description": "查询已有待办及完成情况，可按状态、课程或编号过滤。",
+      "write": false,
+      "prompt": "帮我看看我还有哪些待办没完成。",
+      "examples": ["我还有哪些没做", "我这周有哪些待办"]
+    },
+    {
+      "name": "create_task",
+      "title": "创建待办",
+      "description": "把一条待办写入数据库；必须展示内容并经用户明确确认后才能调用。",
+      "write": true,
+      "prompt": "我想新增一条待办：复习线性代数。请先列出要写入的内容让我确认，不要直接写入。",
+      "examples": ["帮我新增一条待办：复习线性代数"]
+    },
+    {
+      "name": "update_task",
+      "title": "修改待办",
+      "description": "修改待办的标题、课程、截止时间、优先级或状态。",
+      "write": true,
+      "prompt": "把待办 #5 的优先级改成高，先告诉我当前值和要改成的值，等我确认。",
+      "examples": ["把复习线性代数的优先级改成高", "把任务 #5 标记为已完成"]
+    },
+    {
+      "name": "delete_task",
+      "title": "删除待办",
+      "description": "软删除一条待办，必须得到“确认删除”。",
+      "write": true,
+      "prompt": "我要删除待办 #5，请先列出是哪一条，等我确认删除。",
+      "examples": ["删除待办 #5"]
+    },
+    {
+      "name": "draft_study_plan",
+      "title": "制定学习计划",
+      "description": "综合作业截止日期、紧急程度和每天可用时间，生成一份只读学习计划草案。",
+      "write": false,
+      "prompt": "结合我每天能学习 2 小时，帮我制定一份学习计划。",
+      "examples": ["每天 2 小时，帮我排学习计划", "周六没空，帮我重新排计划"]
+    },
+    {
+      "name": "search_materials",
+      "title": "检索课程资料",
+      "description": "在本地课程资料中做语义与关键词混合检索，返回文档、章节、原文和出处。",
+      "write": false,
+      "prompt": "在课程资料里查一下 TCP 三次握手，并给出来源。",
+      "examples": ["TCP 三次握手在资料里怎么讲", "洛必达法则的条件是什么"]
+    }
+  ]
+}

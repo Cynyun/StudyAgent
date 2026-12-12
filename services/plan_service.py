@@ -63,7 +63,8 @@ def build_plan(
 
     candidates = upcoming_assignments(db, today, horizon_days)
     existing = db.query(
-        "SELECT title, course, due_date FROM tasks WHERE user_id='local'"
+        "SELECT title, course, due_date FROM tasks "
+        "WHERE user_id='local' AND archived_at IS NULL"
     )
     existing_keys = {
         (normalize_title(str(row["title"])), str(row.get("course") or ""), str(row.get("due_date") or ""))

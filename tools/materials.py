@@ -11,7 +11,7 @@ from tools.registry import ToolSpec
 SCHEMA = {
     "type": "object",
     "properties": {
-        "query": {"type": "string", "minLength": 1, "maxLength": 60, "description": "关键词"},
+        "query": {"type": "string", "minLength": 1, "maxLength": 60, "description": "检索问题或关键词"},
         "course": {"type": "string", "maxLength": 40, "description": "限定课程，可空"},
     },
     "required": ["query"],
@@ -27,12 +27,17 @@ def handle(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
         _materials_dir(ctx),
         query=str(args["query"]),
         course=args.get("course"),
+        db_path=ctx.db.path,
+        settings=ctx.traces.get("rag") or {},
     )
 
 
 SPEC = ToolSpec(
     name="search_materials",
-    description="在本地课程资料中按关键词检索，返回文件名、章节与片段（只读）。",
+    description=(
+        "在本地课程资料中检索（语义 + 关键词），返回文档 ID、章节、原文片段与出处（只读）。"
+        "回答资料问题时应调用本工具；没有命中就如实说没找到，不要编造。"
+    ),
     parameters=SCHEMA,
     handler=handle,
 )

@@ -1,0 +1,346 @@
+{
+  "total": 15,
+  "answerable": 12,
+  "modes": [
+    "fts_only"
+  ],
+  "embedding_skipped": true,
+  "embed_timeout": 1.0,
+  "empty_cases": 3,
+  "recall_at_5": 0.9167,
+  "mrr_at_5": 0.4611,
+  "empty_false_positive": 0,
+  "targets": {
+    "recall_at_5": 0.8,
+    "mrr_at_5": 0.65,
+    "empty_false_positive": 0
+  },
+  "results": [
+    {
+      "id": "R01",
+      "query": "TCP 为什么需要三次握手",
+      "expected_doc": "net101-tcp",
+      "expected_section": "3.2",
+      "hit": true,
+      "rank": 3,
+      "mode": "fts_only",
+      "top": [
+        {
+          "doc_id": "net101-tcp",
+          "section": "第三章 传输层 > 3.6 常见端口与协议"
+        },
+        {
+          "doc_id": "net101-tcp",
+          "section": "第三章 传输层 > 3.1 TCP 的基本特点"
+        },
+        {
+          "doc_id": "net101-tcp",
+          "section": "第三章 传输层 > 3.2 三次握手"
+        },
+        {
+          "doc_id": "net101-tcp",
+          "section": "第三章 传输层 > 3.7 常见面试题"
+        }
+      ]
+    },
+    {
+      "id": "R02",
+      "query": "TCP 四次挥手的过程",
+      "expected_doc": "net101-tcp",
+      "expected_section": "3.3",
+      "hit": true,
+      "rank": 4,
+      "mode": "fts_only",
+      "top": [
+        {
+          "doc_id": "net101-tcp",
+          "section": "第三章 传输层 > 3.7 常见面试题"
+        },
+        {
+          "doc_id": "net101-tcp",
+          "section": "第三章 传输层 > 3.6 常见端口与协议"
+        },
+        {
+          "doc_id": "net101-tcp",
+          "section": "第三章 传输层 > 3.1 TCP 的基本特点"
+        },
+        {
+          "doc_id": "net101-tcp",
+          "section": "第三章 传输层 > 3.3 四次挥手"
+        }
+      ]
+    },
+    {
+      "id": "R03",
+      "query": "TCP 拥塞控制怎么做",
+      "expected_doc": "net101-tcp",
+      "expected_section": "3.5",
+      "hit": true,
+      "rank": 4,
+      "mode": "fts_only",
+      "top": [
+        {
+          "doc_id": "net101-tcp",
+          "section": "第三章 传输层 > 3.7 常见面试题"
+        },
+        {
+          "doc_id": "net101-tcp",
+          "section": "第三章 传输层 > 3.6 常见端口与协议"
+        },
+        {
+          "doc_id": "net101-tcp",
+          "section": "第三章 传输层 > 3.1 TCP 的基本特点"
+        },
+        {
+          "doc_id": "net101-tcp",
+          "section": "第三章 传输层 > 3.5 流量控制与拥塞控制"
+        }
+      ]
+    },
+    {
+      "id": "R04",
+      "query": "AVL 树的四种旋转",
+      "expected_doc": "cs101-avl-tree",
+      "expected_section": "3.3",
+      "hit": true,
+      "rank": 5,
+      "mode": "fts_only",
+      "top": [
+        {
+          "doc_id": "cs101-avl-tree",
+          "section": "第3章 查找结构 > 3.4 高度与复杂度"
+        },
+        {
+          "doc_id": "cs101-avl-tree",
+          "section": "第3章 查找结构 > 3.6 常见错误"
+        },
+        {
+          "doc_id": "cs101-avl-tree",
+          "section": "第3章 查找结构 > 3.2 AVL 树的定义"
+        },
+        {
+          "doc_id": "cs101-avl-tree",
+          "section": "第3章 查找结构 > 3.5 与红黑树的比较"
+        },
+        {
+          "doc_id": "cs101-avl-tree",
+          "section": "第3章 查找结构 > 3.3 四种旋转"
+        }
+      ]
+    },
+    {
+      "id": "R05",
+      "query": "AVL 树的平衡因子怎么算",
+      "expected_doc": "cs101-avl-tree",
+      "expected_section": "3.2",
+      "hit": true,
+      "rank": 3,
+      "mode": "fts_only",
+      "top": [
+        {
+          "doc_id": "cs101-avl-tree",
+          "section": "第3章 查找结构 > 3.1 二叉搜索树回顾"
+        },
+        {
+          "doc_id": "cs101-avl-tree",
+          "section": "第3章 查找结构 > 3.5 与红黑树的比较"
+        },
+        {
+          "doc_id": "cs101-avl-tree",
+          "section": "第3章 查找结构 > 3.2 AVL 树的定义"
+        },
+        {
+          "doc_id": "cs101-avl-tree",
+          "section": "第3章 查找结构 > 3.4 高度与复杂度"
+        },
+        {
+          "doc_id": "cs101-avl-tree",
+          "section": "第3章 查找结构 > 3.6 常见错误"
+        }
+      ]
+    },
+    {
+      "id": "R06",
+      "query": "AVL 树的时间复杂度",
+      "expected_doc": "cs101-avl-tree",
+      "expected_section": "3.4",
+      "hit": false,
+      "rank": null,
+      "mode": "fts_only",
+      "top": [
+        {
+          "doc_id": "cs101-avl-tree",
+          "section": "第3章 查找结构 > 3.6 常见错误"
+        },
+        {
+          "doc_id": "cs101-avl-tree",
+          "section": "第3章 查找结构 > 3.2 AVL 树的定义"
+        },
+        {
+          "doc_id": "cs101-avl-tree",
+          "section": "第3章 查找结构 > 3.5 与红黑树的比较"
+        },
+        {
+          "doc_id": "cs101-avl-tree",
+          "section": "第3章 查找结构 > 3.1 二叉搜索树回顾"
+        },
+        {
+          "doc_id": "cs101-avl-tree",
+          "section": "第3章 查找结构 > 3.3 四种旋转"
+        }
+      ]
+    },
+    {
+      "id": "R07",
+      "query": "洛必达法则的使用条件",
+      "expected_doc": "math101-derivative",
+      "expected_section": "2.4",
+      "hit": true,
+      "rank": 3,
+      "mode": "fts_only",
+      "top": [
+        {
+          "doc_id": "math101-derivative",
+          "section": "第二章 导数与微分 > 2.6 复习建议"
+        },
+        {
+          "doc_id": "math101-derivative",
+          "section": "第二章 导数与微分 > 2.5 例题"
+        },
+        {
+          "doc_id": "math101-derivative",
+          "section": "第二章 导数与微分 > 2.4 洛必达法则"
+        }
+      ]
+    },
+    {
+      "id": "R08",
+      "query": "导数的定义是什么",
+      "expected_doc": "math101-derivative",
+      "expected_section": "2.1",
+      "hit": true,
+      "rank": 3,
+      "mode": "fts_only",
+      "top": [
+        {
+          "doc_id": "math101-derivative",
+          "section": "第二章 导数与微分 > 2.6 复习建议"
+        },
+        {
+          "doc_id": "cs101-avl-tree",
+          "section": "第3章 查找结构 > 3.2 AVL 树的定义"
+        },
+        {
+          "doc_id": "math101-derivative",
+          "section": "第二章 导数与微分 > 2.1 导数的定义"
+        }
+      ]
+    },
+    {
+      "id": "R09",
+      "query": "常用的求导法则有哪些",
+      "expected_doc": "math101-derivative",
+      "expected_section": "2.3",
+      "hit": true,
+      "rank": 2,
+      "mode": "fts_only",
+      "top": [
+        {
+          "doc_id": "math101-derivative",
+          "section": "第二章 导数与微分 > 2.4 洛必达法则"
+        },
+        {
+          "doc_id": "math101-derivative",
+          "section": "第二章 导数与微分 > 2.3 求导法则"
+        }
+      ]
+    },
+    {
+      "id": "R10",
+      "query": "论文主题句怎么写",
+      "expected_doc": "eng101-essay",
+      "expected_section": "5.2",
+      "hit": true,
+      "rank": 1,
+      "mode": "fts_only",
+      "top": [
+        {
+          "doc_id": "eng101-essay",
+          "section": "Unit 5 Academic Essay Writing（学术写作） > 5.2 主题句（Thesis Statement）"
+        },
+        {
+          "doc_id": "eng101-essay",
+          "section": "Unit 5 Academic Essay Writing（学术写作）"
+        }
+      ]
+    },
+    {
+      "id": "R11",
+      "query": "引用和抄袭的区别",
+      "expected_doc": "eng101-essay",
+      "expected_section": "5.6",
+      "hit": true,
+      "rank": 1,
+      "mode": "fts_only",
+      "top": [
+        {
+          "doc_id": "eng101-essay",
+          "section": "Unit 5 Academic Essay Writing（学术写作） > 5.6 Citation and plagiarism（引用与抄袭）"
+        },
+        {
+          "doc_id": "net101-tcp",
+          "section": "第三章 传输层 > 3.6 常见端口与协议"
+        }
+      ]
+    },
+    {
+      "id": "R12",
+      "query": "段落展开的写法",
+      "expected_doc": "eng101-essay",
+      "expected_section": "5.3",
+      "hit": true,
+      "rank": 1,
+      "mode": "fts_only",
+      "top": [
+        {
+          "doc_id": "eng101-essay",
+          "section": "Unit 5 Academic Essay Writing（学术写作） > 5.3 Paragraph development（段落展开）"
+        },
+        {
+          "doc_id": "eng101-essay",
+          "section": "Unit 5 Academic Essay Writing（学术写作）"
+        }
+      ]
+    },
+    {
+      "id": "R13",
+      "query": "如何做红烧肉",
+      "expected_doc": null,
+      "expected_section": null,
+      "hit": true,
+      "rank": null,
+      "mode": "fts_only",
+      "top": []
+    },
+    {
+      "id": "R14",
+      "query": "量子纠缠的贝尔不等式",
+      "expected_doc": null,
+      "expected_section": null,
+      "hit": true,
+      "rank": null,
+      "mode": "fts_only",
+      "top": []
+    },
+    {
+      "id": "R15",
+      "query": "今天天气怎么样",
+      "expected_doc": null,
+      "expected_section": null,
+      "hit": true,
+      "rank": null,
+      "mode": "fts_only",
+      "top": []
+    }
+  ]
+}

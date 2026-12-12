@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="color-scheme" content="light dark" />
+  <title>StudyAgent · 学习助理</title>
+  <script src="/static/js/theme-init.js"></script>
+  <link rel="stylesheet" href="/static/css/app.css" />
+</head>
+<body>
+  <a class="skip-link" href="#composer-input">跳到输入框</a>
+
+  <div class="app-shell" id="app">
+    <div class="scrim" id="scrim" hidden></div>
+
+    <aside class="sidebar" id="sidebar" aria-label="会话与安全说明">
+      <div class="panel-resizer resizer-left" id="resizer-left" role="separator"
+        aria-label="调整左侧栏宽度" aria-orientation="vertical" tabindex="0" title="拖动调整左侧栏宽度"></div>
+      <button class="panel-toggle sidebar-toggle" id="sidebar-toggle" type="button"
+        aria-label="收起左侧栏" aria-expanded="true" title="收起左侧栏">‹</button>
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">学</div>
+        <div class="brand-text">
+          <h1>StudyAgent</h1>
+          <p>学习助理</p>
+        </div>
+      </div>
+
+      <button class="btn btn-primary new-chat" id="new-chat" type="button">＋ 新对话</button>
+
+      <section class="side-section" aria-labelledby="side-session-title">
+        <h2 id="side-session-title">本次会话</h2>
+        <dl class="stat-list">
+          <div><dt>已创建</dt><dd id="stat-created">0 条</dd></div>
+          <div><dt>待确认计划</dt><dd id="stat-pending">无</dd></div>
+          <div><dt>当前阶段</dt><dd id="stat-phase">空闲</dd></div>
+        </dl>
+      </section>
+
+      <section class="side-section" aria-labelledby="history-title">
+        <div class="side-heading">
+          <h2 id="history-title">最近对话</h2>
+          <button class="icon-btn side-refresh" id="history-refresh" type="button"
+            aria-label="刷新历史对话" title="刷新历史"><span class="refresh-glyph" aria-hidden="true">↻</span></button>
+        </div>
+        <ul class="history-list" id="history-list" aria-live="polite">
+          <li class="side-empty">正在读取历史…</li>
+        </ul>
+      </section>
+
+      <section class="side-section" aria-labelledby="recent-task-title">
+        <h2 id="recent-task-title">最近创建</h2>
+        <ul class="recent-list" id="recent-task-list" aria-live="polite">
+          <li class="side-empty">正在读取待办…</li>
+        </ul>
+      </section>
+
+      <section class="side-section" aria-labelledby="learning-title">
+        <h2 id="learning-title">学习概览</h2>
+        <div class="stat-list stat-compact">
+          <button class="stat-row" type="button" data-overview="open">
+            <span>待办</span><strong id="history-open">—</strong>
+          </button>
+          <button class="stat-row" type="button" data-overview="done">
+            <span>已完成</span><strong id="history-done">—</strong>
+          </button>
+          <button class="stat-row" type="button" data-overview="assignments">
+            <span>课程作业</span><strong id="history-assignments">—</strong>
+          </button>
+        </div>
+      </section>
+
+      <section class="safety-note" aria-labelledby="safety-title">
+        <h2 id="safety-title">安全说明</h2>
+        <p>写入前必须确认；数据只保存在本机 SQLite；网页不会直接创建待办。</p>
+      </section>
+    </aside>
+
+    <div class="main-column">
+      <header class="chat-header">
+        <button class="icon-btn menu-btn" id="menu-btn" type="button" aria-label="打开侧边栏" aria-controls="sidebar" aria-expanded="false">☰</button>
+        <div class="header-meta">
+          <span id="today-label">今天</span>
+          <span class="sep" aria-hidden="true">·</span>
+          <div class="model-picker" id="model-picker">
+            <button class="model-trigger" id="model-trigger" type="button"
+              aria-haspopup="listbox" aria-controls="model-menu" aria-expanded="false" title="当前模型">
+              <span class="model-value" id="model-value">模型</span>
+              <span class="model-caret" aria-hidden="true">⌄</span>
+            </button>
+            <div class="model-menu" id="model-menu" role="listbox" aria-label="服务商模型" hidden></div>
+          </div>
+          <div class="theme-wrap">
+            <button class="icon-btn theme-btn" id="theme-btn" type="button"
+              aria-label="外观：跟随系统" aria-haspopup="menu" aria-expanded="false" title="外观">
+              <span id="theme-icon" aria-hidden="true">◐</span>
+            </button>
+            <div class="theme-menu" id="theme-menu" role="menu" aria-label="外观设置" hidden>
+              <p class="theme-menu-title">外观</p>
+              <button type="button" role="menuitemradio" data-theme="system" aria-checked="true">跟随系统</button>
+              <button type="button" role="menuitemradio" data-theme="light" aria-checked="false">浅色</button>
+              <button type="button" role="menuitemradio" data-theme="dark" aria-checked="false">深色</button>
+            </div>
+          </div>
+          <span class="badge badge-offline" id="offline-badge" hidden>离线</span>
+        </div>
+        <div class="header-right">
+          <span class="conn" id="conn-status" role="status">正在连接…</span>
+          <button class="icon-btn info-btn" id="info-btn" type="button" aria-label="打开上下文面板" aria-controls="context-panel" aria-expanded="false">i</button>
+        </div>
+      </header>
+
+      <div class="banner banner-error" id="net-banner" role="alert" hidden>
+        <span>无法连接本地服务，请确认 StudyAgent 仍在运行。</span>
+        <button class="btn btn-ghost" id="retry-connect" type="button">重试连接</button>
+      </div>
+
+      <main class="chat-main" id="chat-main">
+        <div class="chat-scroll">
+          <div class="message-list" id="message-list" role="log" aria-live="polite" aria-relevant="additions"></div>
+
+          <section class="empty-state" id="empty-state" aria-labelledby="greeting">
+            <h2 id="greeting">今天想做点什么？</h2>
+            <p class="empty-lead">我可以查作业、查待办、排学习计划；创建待办前一定会先请你确认。</p>
+            <div class="examples" id="examples">
+              <button class="example" type="button" data-text="我下周有哪些作业">我下周有哪些作业</button>
+              <button class="example" type="button" data-text="我还有哪些没做">我还有哪些没做</button>
+              <button class="example" type="button" data-text="每天 2 小时，帮我排学习计划">每天 2 小时，帮我排学习计划</button>
+            </div>
+            <p class="privacy">数据只保存在本机 SQLite；创建待办前一定会先请你确认。</p>
+          </section>
+        </div>
+
+        <div class="chat-dock">
+          <div class="pending-bar" id="pending-bar" role="status" hidden>
+            <span class="pending-dot" aria-hidden="true"></span>
+            <div class="pending-copy">
+              <span id="pending-text">有学习计划待确认</span>
+              <span class="plan-countdown" id="pending-countdown"></span>
+            </div>
+            <div class="pending-actions">
+              <button class="btn btn-ghost" id="pending-view" type="button">查看计划</button>
+              <button class="btn btn-primary" id="pending-confirm" type="button">确认</button>
+            </div>
+          </div>
+
+          <div class="pending-change-bar" id="pending-change-bar" role="status" hidden>
+            <span class="pending-dot" aria-hidden="true"></span>
+            <div class="pending-change-copy">
+              <span id="pending-change-text">有一条变更待确认</span>
+              <span class="pending-change-hint" id="pending-change-hint"></span>
+            </div>
+            <div class="pending-change-actions">
+              <button class="btn btn-ghost" id="pending-change-cancel" type="button">取消</button>
+              <button class="btn btn-danger" id="pending-change-confirm" type="button">确认删除</button>
+            </div>
+          </div>
+
+          <div class="status-bar" id="status-bar" role="status" aria-live="polite" hidden>
+            <span class="spinner" aria-hidden="true"></span>
+            <div class="status-copy">
+              <span id="status-text">正在处理…</span>
+              <span class="status-slow" id="status-slow" hidden>本地模型较慢，仍在处理；你可以继续等待，或先做别的事。</span>
+            </div>
+          </div>
+
+          <form class="composer" id="composer" autocomplete="off">
+            <label class="sr-only" for="composer-input">输入消息</label>
+            <textarea id="composer-input" rows="1" maxlength="2000" enterkeyhint="send"
+              placeholder="问点什么，或让我帮你排计划…"></textarea>
+            <div class="composer-side">
+              <span class="char-count" id="char-count">0/2000</span>
+              <button class="btn btn-primary send-btn" id="send-btn" type="submit">发送</button>
+            </div>
+          </form>
+          <p class="composer-hint">Enter 发送 · Shift+Enter 换行</p>
+        </div>
+      </main>
+    </div>
+
+    <aside class="context-panel" id="context-panel" aria-label="上下文面板">
+      <div class="panel-resizer resizer-right" id="resizer-right" role="separator"
+        aria-label="调整右侧栏宽度" aria-orientation="vertical" tabindex="0" title="拖动调整右侧栏宽度"></div>
+      <button class="panel-toggle context-toggle" id="context-toggle" type="button"
+        aria-label="收起右侧栏" aria-expanded="true" title="收起右侧栏">›</button>
+      <div class="panel-head">
+        <h2>本次会话</h2>
+        <button class="icon-btn close-panel" id="close-panel" type="button" aria-label="关闭上下文面板">×</button>
+      </div>
+      <dl class="stat-list">
+        <div><dt>已创建</dt><dd id="ctx-created">0 条</dd></div>
+        <div><dt>待确认计划</dt><dd id="ctx-pending">无</dd></div>
+        <div><dt>当前阶段</dt><dd id="ctx-phase">空闲</dd></div>
+      </dl>
+
+      <section class="panel-section" aria-labelledby="tools-title">
+        <h2 id="tools-title">可用工具（点击填入）</h2>
+        <p class="tool-hint">点击工具卡片，会把对应示例问题填入输入框；不会直接执行或写入。</p>
+        <ul class="tool-list" id="tool-list"></ul>
+      </section>
+
+      <section class="panel-section panel-note">
+        <h2>写入规则</h2>
+        <p>确认按钮只采集你的意图；真正的写入许可由服务端闸门校验 plan_id 与计划指纹。</p>
+      </section>
+    </aside>
+  </div>
+
+  <button class="restore-toggle restore-left" id="restore-left" type="button"
+    aria-controls="sidebar" aria-expanded="false" aria-label="展开左侧栏" title="展开左侧栏" hidden>›</button>
+  <button class="restore-toggle restore-right" id="restore-right" type="button"
+    aria-controls="context-panel" aria-expanded="false" aria-label="展开右侧栏" title="展开右侧栏" hidden>‹</button>
+
+  <div class="toast-container" id="toast-container" aria-live="polite" aria-atomic="false"></div>
+
+  <dialog class="dialog" id="confirm-dialog" aria-labelledby="confirm-title">
+    <div class="dialog-card">
+      <h2 id="confirm-title">确认创建待办？</h2>
+      <p class="dialog-desc">确认后会写入本机待办库，并记录本次确认来源。请先核对日期、课程与截止时间。</p>
+      <div class="dialog-body" id="confirm-body"></div>
+      <label class="check">
+        <input type="checkbox" id="confirm-check" />
+        <span id="confirm-check-label">我已核对以上待办</span>
+      </label>
+      <p class="dialog-error" id="confirm-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button class="btn btn-ghost" id="confirm-cancel" type="button">取消</button>
+        <button class="btn btn-primary" id="confirm-submit" type="button" disabled>确认并创建</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog class="dialog history-dialog" id="history-dialog" aria-labelledby="history-dialog-title">
+    <div class="dialog-card history-card">
+      <div class="history-dialog-head">
+        <div>
+          <h2 id="history-dialog-title">历史对话</h2>
+          <p class="dialog-desc" id="history-meta"></p>
+        </div>
+        <button class="icon-btn" id="history-close" type="button" aria-label="关闭历史对话">×</button>
+      </div>
+      <div class="history-messages" id="history-messages" role="log" aria-live="polite"></div>
+      <div class="dialog-actions">
+        <button class="btn btn-ghost" id="history-cancel" type="button">关闭</button>
+        <button class="btn btn-secondary" id="history-continue" type="button">用最后一句继续</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog class="dialog overview-dialog" id="overview-dialog" aria-labelledby="overview-title">
+    <div class="dialog-card overview-card">
+      <div class="history-dialog-head">
+        <div>
+          <h2 id="overview-title">学习概览</h2>
+          <p class="dialog-desc" id="overview-meta"></p>
+        </div>
+        <button class="icon-btn" id="overview-close" type="button" aria-label="关闭概览">×</button>
+      </div>
+      <div class="overview-list" id="overview-list" role="list"></div>
+      <div class="dialog-actions">
+        <button class="btn btn-ghost" id="overview-cancel" type="button">关闭</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog class="dialog" id="reset-dialog" aria-labelledby="reset-title">
+    <div class="dialog-card">
+      <h2 id="reset-title">开始新对话？</h2>
+      <p class="dialog-desc">将清空当前对话上下文，不会删除已创建的待办。</p>
+      <div class="dialog-actions">
+        <button class="btn btn-ghost" id="reset-cancel" type="button">取消</button>
+        <button class="btn btn-primary" id="reset-submit" type="button">清空并开始</button>
+      </div>
+    </div>
+  </dialog>
+
+  <script type="module" src="/static/js/app.js"></script>
+</body>
+</html>

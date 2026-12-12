@@ -7,6 +7,7 @@ from typing import Any
 from uuid import uuid4
 
 from repositories.db import Database
+from services.change_service import record_change
 
 _PRIORITY_RANK = {"high": 0, "medium": 1, "low": 2}
 
@@ -21,14 +22,21 @@ def compute_dedup_key(title: str, course: str | None, due_date: str | None) -> s
 
 
 def query_tasks(
-    db: Database, status: str | None = None, course: str | None = None
+    db: Database,
+    status: str | None = None,
+    course: str | None = None,
+    task_id: int | None = None,
 ) -> dict[str, Any]:
-    """按状态/课程过滤；未完成优先、截止升序。"""
+    """按状态/课程/ID 过滤；未完成优先、截止升序。"""
     sql = (
         "SELECT id, title, course, due_at, due_date, priority, status, source, "
-        "plan_id, created_at FROM tasks WHERE user_id='local'"
+        "plan_id, created_at, updated_at FROM tasks "
+        "WHERE user_id='local' AND archived_at IS NULL"
     )
     params: list[Any] = []
+    if task_id is not None:
+        sql += " AND id = ?"
+        params.append(int(task_id))
     if status:
         sql += " AND status = ?"
         params.append(status)
@@ -59,12 +67,15 @@ def find_duplicate(
 ) -> dict[str, Any] | None:
     """应用层查重：dedup_key 命中，或同标题+课程+截止日。"""
     key = compute_dedup_key(title, course, due_date)
-    row = db.query_one("SELECT * FROM tasks WHERE dedup_key = ?", [key])
+    row = db.query_one(
+        "SELECT * FROM tasks WHERE dedup_key = ? AND archived_at IS NULL", [key]
+    )
     if row:
         return row
     return db.query_one(
         "SELECT * FROM tasks WHERE lower(trim(title)) = ? "
-        "AND COALESCE(course,'') = ? AND COALESCE(due_date,'') = ?",
+        "AND COALESCE(course,'') = ? AND COALESCE(due_date,'') = ? "
+        "AND archived_at IS NULL",
         [normalize_title(title), (course or "").strip(), due_date or ""],
     )
 
@@ -125,16 +136,114 @@ def create_task(
                 now,
             ],
         )
-    return {"duplicate": False, "task_id": task_id, "task": _fetch(db, task_id)}
+        after = _fetch(db, task_id)
+        record_change(
+            db,
+            entity_type="task",
+            entity_id=task_id,
+            action="create",
+            before=None,
+            after=after,
+            confirm_source=confirm_source,
+            change_id=audit_plan_id,
+        )
+    return {"duplicate": False, "task_id": task_id, "task": after}
+
+
+def update_task(
+    db: Database,
+    task_id: int,
+    fields: dict[str, Any],
+    *,
+    confirm_source: str = "user_text",
+) -> dict[str, Any] | None:
+    """按字段更新任务；返回 {before,after,changed,duplicate}。"""
+    before = _fetch(db, task_id)
+    if before is None:
+        return None
+    allowed = {"title", "course", "due_at", "due_date", "priority", "status"}
+    updates = {k: v for k, v in fields.items() if k in allowed and v is not None}
+    if not updates:
+        return {"before": before, "after": before, "changed": False}
+
+    title = str(updates.get("title", before["title"]))
+    course = updates.get("course", before.get("course"))
+    due_date = updates.get("due_date", before.get("due_date"))
+    new_key = compute_dedup_key(title, course, due_date)
+    other = db.query_one(
+        "SELECT id FROM tasks WHERE dedup_key=? AND id<>? AND archived_at IS NULL",
+        [new_key, int(task_id)],
+    )
+    if other is not None:
+        return {
+            "before": before,
+            "after": before,
+            "changed": False,
+            "duplicate": True,
+            "existing_id": int(other["id"]),
+        }
+
+    now = datetime.now().astimezone().isoformat(timespec="seconds")
+    assignments = ", ".join(f"{key}=?" for key in updates)
+    with db.transaction() as conn:
+        conn.execute(
+            f"UPDATE tasks SET {assignments}, dedup_key=?, updated_at=? WHERE id=?",
+            [*updates.values(), new_key, now, int(task_id)],
+        )
+        after = _fetch(db, task_id)
+        record_change(
+            db,
+            entity_type="task",
+            entity_id=int(task_id),
+            action="update",
+            before=before,
+            after=after,
+            confirm_source=confirm_source,
+        )
+    return {"before": before, "after": after, "changed": True}
+
+
+def archive_task(
+    db: Database,
+    task_id: int,
+    *,
+    confirm_source: str = "user_text",
+) -> dict[str, Any] | None:
+    """软删除任务：写 archived_at，并释放 dedup_key 供以后重建同名任务。"""
+    before = _fetch(db, task_id)
+    if before is None:
+        return None
+    now = datetime.now().astimezone().isoformat(timespec="seconds")
+    with db.transaction() as conn:
+        conn.execute(
+            "UPDATE tasks SET archived_at=?, updated_at=?, "
+            "dedup_key=dedup_key || ':archived:' || id WHERE id=?",
+            [now, now, int(task_id)],
+        )
+        record_change(
+            db,
+            entity_type="task",
+            entity_id=int(task_id),
+            action="delete",
+            before=before,
+            after=None,
+            confirm_source=confirm_source,
+        )
+    return {"task_id": int(task_id), "deleted": True, "archived_at": now}
 
 
 def set_status(db: Database, task_id: int, status: str) -> None:
     now = datetime.now().astimezone().isoformat(timespec="seconds")
-    db.execute("UPDATE tasks SET status=?, updated_at=? WHERE id=?", [status, now, task_id])
+    db.execute(
+        "UPDATE tasks SET status=?, updated_at=? WHERE id=? AND archived_at IS NULL",
+        [status, now, int(task_id)],
+    )
 
 
 def _fetch(db: Database, task_id: int) -> dict[str, Any] | None:
-    return db.query_one("SELECT * FROM tasks WHERE id = ?", [task_id])
+    return db.query_one(
+        "SELECT * FROM tasks WHERE id=? AND archived_at IS NULL", [int(task_id)]
+    )
 
 
 def sort_tasks(tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:

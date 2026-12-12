@@ -58,6 +58,8 @@ class ToolContext:
         default_factory=lambda: (lambda: datetime.now().astimezone())
     )
     turn_created: list[int] = field(default_factory=list)
+    turn_mutations: list[dict[str, Any]] = field(default_factory=list)
+    turn_sources: list[dict[str, str]] = field(default_factory=list)
     traces: dict[str, Any] = field(default_factory=dict)
 
 

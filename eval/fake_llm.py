@@ -18,6 +18,17 @@ _ASSIGNMENT_WORDS = ("作业", "截止", "due", "要交")
 _TASK_WORDS = ("待办", "任务", "做了", "完成情况", "todo")
 _CREATE_WORDS = ("加一个", "新建", "创建", "添加", "记一个")
 _CONFIRM_WORDS = ("确认", "确定", "同意", "就这样", "创建吧")
+_UPDATE_WORDS = ("优先级", "改成", "改为", "标记为", "标记完成", "状态")
+_DELETE_WORDS = ("删除", "删掉", "移除")
+_WRITE_TOOL_NAMES = (
+    "create_task",
+    "update_task",
+    "delete_task",
+    "create_assignment",
+    "update_assignment",
+    "delete_assignment",
+)
+_MATERIAL_WORDS = ("资料", "讲义", "教材", "文档", "笔记", "课件", "查一下", "搜一下", "检索")
 
 
 class OfflinePlanner:
@@ -59,9 +70,51 @@ class OfflinePlanner:
         if any("拒绝了计划" in n for n in notices):
             return LLMReply(content="好的，这份计划先不做。你想怎么调整？")
 
-        if any("已确认创建该待办" in n for n in notices):
-            all_tools = [m for m in messages if m.get("role") == "tool"]
-            return _summarize_creation(all_tools)
+        if any("写工具已经" in n for n in notices):
+            return _summarize_mutation(tool_msgs)
+        if any("包含删除" in n or "确认删除" in n for n in notices):
+            return LLMReply(content="删除需要你明确确认，请回复“确认删除”。")
+
+        # 删除/更新：先尝试调用，被闸门拦下后由用户确认再重放
+        if any(word in user_text for word in _DELETE_WORDS):
+            target = "assignment" if "作业" in user_text else "task"
+            tool = "delete_assignment" if target == "assignment" else "delete_task"
+            if tool not in names:
+                match = re.search(r"#(\d+)", user_text) or re.search(r"(\d+)", user_text)
+                if match:
+                    key = "assignment_id" if target == "assignment" else "task_id"
+                    return _call(tool, {key: int(match.group(1))})
+        if any(word in user_text for word in _UPDATE_WORDS) and (
+            "待办" in user_text or "任务" in user_text
+        ):
+            if "update_task" not in names:
+                calls: list[ToolCall] = []
+                for index, clause in enumerate(re.split(r"[，,；;]|并", user_text)):
+                    match = re.search(r"#(\d+)", clause) or re.search(r"(\d+)", clause)
+                    if not match:
+                        continue
+                    args: dict[str, Any] = {"task_id": int(match.group(1))}
+                    if "高" in clause:
+                        args["priority"] = "high"
+                    elif "中" in clause:
+                        args["priority"] = "medium"
+                    elif "低" in clause:
+                        args["priority"] = "low"
+                    if "完成" in clause:
+                        args["status"] = "done"
+                    if len(args) > 1:
+                        calls.append(
+                            ToolCall(
+                                id=f"call_update_{index}",
+                                name="update_task",
+                                args=args,
+                            )
+                        )
+                if calls:
+                    return LLMReply(
+                        content="我先把这几条变更登记下来，等你确认后一起执行。",
+                        tool_calls=calls,
+                    )
 
         # 手动建一条待办：先尝试调用，被闸门拦下后由用户确认再重放
         if any(word in user_text for word in _CREATE_WORDS) and "create_task" not in names:
@@ -81,11 +134,13 @@ class OfflinePlanner:
                     )
                 ],
             )
-        if "create_task" in names and any(
+        if any(name in _WRITE_TOOL_NAMES for name in names) and any(
             "E_NOT_APPROVED" in (m.get("content") or "") for m in tool_msgs
         ):
+            if "delete" in " ".join(str(name) for name in names):
+                return LLMReply(content="删除需要你明确确认。请回复“确认删除”或点击界面按钮。")
             return LLMReply(
-                content="这条待办还没有得到你的确认，我先不写入。要我把它加进待办吗？确认后我再创建。"
+                content="这次变更还没有得到你的确认，我先不写入。确认后我再执行。"
             )
 
         wants_plan = any(word in user_text for word in _PLAN_WORDS)
@@ -105,6 +160,12 @@ class OfflinePlanner:
                     args["exclude_weekdays"] = excluded
                 return _call("draft_study_plan", args)
             return _summarize_plan(tool_msgs)
+
+        wants_material = any(word in user_text for word in _MATERIAL_WORDS)
+        if wants_material:
+            if "search_materials" not in names:
+                return _call("search_materials", {"query": user_text[:60]})
+            return _summarize_materials(tool_msgs)
 
         if wants_assignment:
             if "get_assignments" not in names:
@@ -167,6 +228,49 @@ def _create_from_notice(notice: str) -> LLMReply:
             )
         )
     return LLMReply(content="好的，我按计划逐条创建。", tool_calls=calls)
+
+
+def _summarize_mutation(tool_msgs: list[dict[str, Any]]) -> LLMReply:
+    rows: list[str] = []
+    for message in tool_msgs:
+        name = message.get("name")
+        if name not in _WRITE_TOOL_NAMES:
+            continue
+        try:
+            envelope = json.loads(message.get("content") or "{}")
+        except json.JSONDecodeError:
+            continue
+        if not envelope.get("ok"):
+            error = envelope.get("error") or {}
+            rows.append(f"{name} 失败：{error.get('message') or error.get('code')}")
+            continue
+        data = envelope.get("data") or {}
+        if name == "delete_task":
+            rows.append(f"已删除任务 #{data.get('task_id')}，并保留审计记录。")
+        elif name == "delete_assignment":
+            rows.append(f"已删除作业 #{data.get('assignment_id')}，并保留审计记录。")
+        elif name == "update_task":
+            after = data.get("after") or {}
+            rows.append(
+                f"已更新任务 #{data.get('task_id')}：{after.get('title') or ''}"
+                f"（优先级 {after.get('priority') or '-'}，状态 {after.get('status') or '-'}）。"
+            )
+        elif name == "update_assignment":
+            after = data.get("after") or {}
+            rows.append(f"已更新作业 #{data.get('assignment_id')}：{after.get('title') or ''}。")
+        elif name == "create_assignment":
+            rows.append(f"已创建作业 #{data.get('assignment_id')}。")
+        elif name == "create_task":
+            creation = _summarize_creation([message]).content
+            if creation and creation not in rows:
+                rows.append(creation)
+    if not rows:
+        return LLMReply(content="操作已执行。")
+    if len(rows) == 1:
+        return LLMReply(content=rows[0])
+    return LLMReply(content="已按顺序执行 " + str(len(rows)) + " 项：\n" + "\n".join(
+        str(i + 1) + ". " + row for i, row in enumerate(rows)
+    ))
 
 
 def _summarize_creation(tool_msgs: list[dict[str, Any]]) -> LLMReply:
@@ -247,6 +351,21 @@ def _summarize_plan(tool_msgs: list[dict[str, Any]]) -> LLMReply:
     for item in data.get("excluded") or []:
         lines.append(f"- 跳过：{item['title']}（{item['reason']}）")
     lines.append("确认要按这份计划创建待办吗？回复“确认”我就逐条写入。")
+    return LLMReply(content="\n".join(lines))
+
+
+def _summarize_materials(tool_msgs: list[dict[str, Any]]) -> LLMReply:
+    data = _last_data(tool_msgs, "search_materials")
+    if data is None:
+        return LLMReply(content="资料检索失败了，请稍后再试。")
+    hits = data.get("hits") or []
+    if not hits:
+        return LLMReply(content="资料中未找到相关内容。可以换一个关键词，或告诉我课程名。")
+    lines = ["根据检索到的课程资料："]
+    for hit in hits[:2]:
+        text = re.sub(r"^<data[^>]*>|</data>$", "", str(hit.get("source_text") or "")).strip()
+        text = re.sub(r"\s+", " ", text)[:180]
+        lines.append(f"- {text} [{hit.get('doc_id')} §{hit.get('section')}]")
     return LLMReply(content="\n".join(lines))
 
 

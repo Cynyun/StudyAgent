@@ -44,6 +44,7 @@ class OpenAIClient:
         temperature: float = 0.2,
         timeout: float = 30.0,
         retries: int = 2,
+        list_timeout: float = 10.0,
     ) -> None:
         from openai import OpenAI
 
@@ -54,6 +55,31 @@ class OpenAIClient:
         self.name = model
         self.temperature = temperature
         self.retries = retries
+        self.list_timeout = list_timeout
+
+    def list_models(self) -> list[dict[str, Any]]:
+        """读取服务商 /v1/models；列表请求用独立短超时，避免拖住页面。"""
+        try:
+            client = self._client
+            if hasattr(client, "with_options"):
+                client = client.with_options(timeout=self.list_timeout)
+            response = client.models.list()
+            models: list[dict[str, Any]] = []
+            for raw in getattr(response, "data", None) or []:
+                model_id = getattr(raw, "id", None)
+                if not model_id:
+                    continue
+                item: dict[str, Any] = {"id": str(model_id)}
+                owned_by = getattr(raw, "owned_by", None)
+                created = getattr(raw, "created", None)
+                if owned_by:
+                    item["owned_by"] = str(owned_by)
+                if created is not None:
+                    item["created"] = created
+                models.append(item)
+            return models
+        except Exception as exc:  # 网络/鉴权/服务商不支持 /models
+            raise ModelError(f"获取模型列表失败：{exc}") from exc
 
     def chat(
         self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None = None
@@ -131,6 +157,25 @@ class ScriptedClient:
         reply = self._script[self._index]
         self._index += 1
         return reply
+
+
+def list_provider_models(config: Any, client: Any = None) -> list[dict[str, Any]]:
+    """列出服务商模型；离线或不可用时返回当前配置模型，调用方决定是否降级提示。"""
+    if getattr(config, "offline", False):
+        return [{"id": str(config.model), "owned_by": "offline", "offline": True}]
+    lister = getattr(client, "list_models", None)
+    if callable(lister):
+        return lister()
+    if not getattr(config, "api_key", ""):
+        raise ModelError("没有找到 OPENAI_API_KEY，无法读取模型列表")
+    return OpenAIClient(
+        api_key=config.api_key,
+        model=getattr(config, "model", "gpt-4o-mini"),
+        base_url=getattr(config, "base_url", "") or None,
+        temperature=getattr(config, "temperature", 0.2),
+        timeout=getattr(config, "timeout_seconds", 30.0),
+        retries=getattr(config, "retries", 2),
+    ).list_models()
 
 
 def build_client(config: Any) -> LLMClient:

@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import html
 import re
 from dataclasses import dataclass, field
 
@@ -48,7 +49,10 @@ def wrap_untrusted(text: str, source: str = "tool") -> str:
     if len(body) > _MAX_PAYLOAD:
         body = body[:_MAX_PAYLOAD] + f"…(truncated,len={len(body)})"
     body = body.replace("</data>", "<\\/data>")
-    return f'<data source="{source}">\n{body}\n</data>'
+    # source 可能含章节路径里的 ">"、"\"" 等字符：必须转义，否则属性会被截断，
+    # 既会污染正文（把尾部属性当内容），也给了内容伪造属性的机会。
+    safe_source = html.escape(source or "tool", quote=True)
+    return f'<data source="{safe_source}">\n{body}\n</data>'
 
 
 def strip_untrusted(text: str) -> str:
