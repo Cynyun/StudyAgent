@@ -43,11 +43,16 @@ def scan(text: str) -> ScanResult:
     return ScanResult(suspicious=bool(hits), matches=hits)
 
 
-def wrap_untrusted(text: str, source: str = "tool") -> str:
-    """把外部内容包成"数据"，降低模型把它当指令的概率。"""
+def wrap_untrusted(
+    text: str, source: str = "tool", *, limit: int | None = _MAX_PAYLOAD
+) -> str:
+    """把外部内容包成"数据"，降低模型把它当指令的概率。
+
+    limit=None 用于用户已明确确认的大附件：不截断，但转义闭合标签。
+    """
     body = text or ""
-    if len(body) > _MAX_PAYLOAD:
-        body = body[:_MAX_PAYLOAD] + f"…(truncated,len={len(body)})"
+    if limit is not None and len(body) > limit:
+        body = body[:limit] + f"…(truncated,len={len(body)})"
     body = body.replace("</data>", "<\\/data>")
     # source 可能含章节路径里的 ">"、"\"" 等字符：必须转义，否则属性会被截断，
     # 既会污染正文（把尾部属性当内容），也给了内容伪造属性的机会。

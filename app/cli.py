@@ -3,12 +3,27 @@ from __future__ import annotations
 
 import threading
 import time
+from pathlib import Path
 from typing import Any
+
+from agent.capabilities import IMAGE, CapabilityError
+from services.attachment_service import (
+    LARGE_TEXT_CHARS,
+    MAX_IMAGE_ATTACHMENTS,
+    MAX_TEXT_ATTACHMENTS,
+    AttachmentError,
+    resolve_for_send,
+    store_upload,
+)
 
 HELP = """可用命令：
   /help   显示帮助
   /tools  列出当前注册的工具
   /model  列出服务商模型；/model <id> 切换当前模型
+  /attach <path>  添加附件到下一次提问
+  /attachments    查看已附加文件
+  /clear-attachments  清空待发送附件
+  /caps   查看当前模型能力
   /reset  清空对话上下文（不清数据库）
   /log    显示最近 5 条事件日志
   /quit   退出"""
@@ -72,7 +87,9 @@ def print_tool_event(
         print(f"  ✗ {name} 失败（{code}{seconds:.2f}s）", flush=True)
 
 
-def run_repl(loop: Any, log_path: Any = None) -> int:
+def run_repl(loop: Any, log_path: Any = None, config: Any = None) -> int:
+    staged: list[dict[str, Any]] = []
+    ack_ids: set[str] = set()
     print("StudyAgent 学习助理（输入 /help 查看命令，/quit 退出）")
     print(f"今天：{loop.today.isoformat()}；日志：{log_path}")
     while True:
@@ -95,18 +112,161 @@ def run_repl(loop: Any, log_path: Any = None) -> int:
         if text == "/model" or text.startswith("/model "):
             _handle_model(loop, text)
             continue
+        if text == "/attachments":
+            _print_attachments(staged)
+            continue
+        if text == "/attach" or text.startswith("/attach "):
+            _handle_attach(loop, config, staged, ack_ids, text)
+            continue
+        if text == "/clear-attachments":
+            staged.clear()
+            ack_ids.clear()
+            print("（待发送附件已清空；缓存文件仍保留）")
+            continue
+        if text == "/caps":
+            _print_capabilities(loop)
+            continue
         if text == "/reset":
             loop.conv.reset_window()
+            staged.clear()
+            ack_ids.clear()
             print("（上下文已清空）")
             continue
         if text == "/log":
             _print_log(log_path)
             continue
-        reply = loop.run_turn(text)
+        try:
+            attachments = _resolve_staged(loop, config, staged, ack_ids)
+            reply = loop.run_turn(text, attachments=attachments)
+        except (AttachmentError, CapabilityError) as exc:
+            print(f"\n！（{getattr(exc, 'code', 'E_ATTACHMENT')}）{exc.message}")
+            continue
+        staged.clear()
+        ack_ids.clear()
         print(f"\n助理> {reply}")
 
 
+def _handle_attach(
+    loop: Any,
+    config: Any,
+    staged: list[dict[str, Any]],
+    ack_ids: set[str],
+    command: str,
+) -> None:
+    if config is None:
+        print("当前入口没有附件存储配置，无法添加附件")
+        return
+    parts = command.split(maxsplit=1)
+    if len(parts) == 1 or not parts[1].strip():
+        print("用法：/attach <文件路径>")
+        return
+    raw = parts[1].strip().strip('"').strip("'")
+    path = Path(raw)
+    if not path.exists() or not path.is_file():
+        print(f"文件不存在：{path}")
+        return
+    text_count = sum(1 for item in staged if item.get("kind") != "image")
+    image_count = sum(1 for item in staged if item.get("kind") == "image")
+    try:
+        data = path.read_bytes()
+        view = store_upload(
+            loop.ctx.db, config.attachments_dir, "cli", path.name, data
+        )
+    except AttachmentError as exc:
+        print(f"添加失败：{exc.message}")
+        return
+    except OSError as exc:
+        print(f"读取文件失败：{exc}")
+        return
+
+    kind = view.get("kind")
+    if kind == "image":
+        if image_count >= MAX_IMAGE_ATTACHMENTS:
+            print(f"单条消息最多 {MAX_IMAGE_ATTACHMENTS} 张图片")
+            return
+        try:
+            loop.check_image_capability()
+        except CapabilityError as exc:
+            print(f"已保存图片，但不会加入本轮：{exc.message}")
+            return
+        print(f"已添加图片：{view['filename']}（{view['size']} 字节，将按多模态发送）")
+    else:
+        if text_count >= MAX_TEXT_ATTACHMENTS:
+            print(f"单条消息最多 {MAX_TEXT_ATTACHMENTS} 个文本附件")
+            return
+        message = (
+            f"已提取 {view['char_count']} 字"
+            + (f"，共 {view['page_count']} 页" if view.get("page_count") else "")
+        )
+        print(f"已添加附件：{view['filename']}（{message}）")
+        if view.get("requires_confirmation"):
+            answer = input(
+                f"  该附件超过 {LARGE_TEXT_CHARS} 字，是否继续加入本轮上下文？[y/N] "
+            ).strip().lower()
+            if answer not in {"y", "yes"}:
+                print("（已保存并缓存提取结果，但不会加入本轮消息）")
+                return
+            ack_ids.add(view["attachment_id"])
+    staged.append(view)
+
+
+def _print_attachments(staged: list[dict[str, Any]]) -> None:
+    if not staged:
+        print("（没有待发送附件）")
+        return
+    print("待发送附件：")
+    for index, item in enumerate(staged, start=1):
+        if item.get("kind") == "image":
+            print(f"  {index}. [图片] {item.get('filename')}（{item.get('size')} 字节）")
+        else:
+            print(
+                f"  {index}. {item.get('filename')}（{item.get('char_count')} 字"
+                + (f"，{item.get('page_count')} 页" if item.get("page_count") else "")
+                + "）"
+            )
+
+
+def _resolve_staged(
+    loop: Any, config: Any, staged: list[dict[str, Any]], ack_ids: set[str]
+) -> list[Any]:
+    if not staged:
+        return []
+    return resolve_for_send(
+        loop.ctx.db,
+        config.attachments_dir,
+        "cli",
+        [item["attachment_id"] for item in staged],
+        ack_ids=ack_ids,
+    )
+
+
+def _print_capabilities(loop: Any) -> None:
+    store = getattr(loop, "capabilities", None)
+    if store is None:
+        print("（当前客户端没有能力表）")
+        return
+    item = store.snapshot()
+    modalities = item.get("modalities") or {}
+    print(f"模型：{item.get('model')}")
+    print(f"  文本：{_cap_label(modalities.get('text'))}")
+    print(f"  图片：{_cap_label(modalities.get('image'))}")
+    print(f"  工具调用：{_cap_label(item.get('function_calling'))}")
+    print(f"  来源：{item.get('source')}；状态：{item.get('status')}")
+    print(f"  最近检查：{item.get('last_checked_at') or '—'}")
+    if item.get("last_error"):
+        print(f"  最近错误：{str(item['last_error'])[:200]}")
+
+
+def _cap_label(value: Any) -> str:
+    if value is True:
+        return "支持"
+    if value is False:
+        return "不支持"
+    return "未知"
+
+
 def _handle_model(loop: Any, command: str) -> None:
+
     current = getattr(loop.client, "name", "?")
     lister = getattr(loop.client, "list_models", None)
     parts = command.split(maxsplit=1)

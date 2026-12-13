@@ -9,7 +9,7 @@
 | 需求分析 | 读取 `D:\SE\实验三.docx`，抽取 P3-F01..F10、3 个必做工具、20 条验收口径、评分项 | 提供 docx、确认范围 |
 | 设计 | 先出 `docs/需求分析与系统设计.md`（11 节 + 3 附录）；后拆为 `docs/需求分析.md`（需求基线 + 附录 A）与 `docs/系统设计.md`（设计 + 第 11 章 RAG + 附录 B/C），另出 `docs/RAG方案.md`；6 张 drawio 图（用例/架构/时序/模块/ER/状态机） | 逐图微调布局与文案；确认拆分与 RAG 方案的范围 |
 | 实现 | 按设计文档生成 25 个核心 `.py` + `schema.sql`/`seed.sql` | 确认"先设计后编码"的边界，未改业务口径 |
-| 测试 | 88 条 pytest、42 条端到端用例、15 条纯检索评估、离线规则模型、评估报告生成；真实模型四轮复测 | 提供本地模型服务与嵌入服务 |
+| 测试 | 96 条 pytest、42 条端到端用例、15 条纯检索评估、附件缓存/能力探测、静态资源缓存头、离线规则模型、评估报告生成；真实模型四轮复测 | 提供本地模型服务与嵌入服务 |
 | 收尾 | README、本日志、设计文档增量登记；文档差分与 RAG 方案 | 确认“章节号与图号不重排” |
 
 ## 2. 时间线（2026-12-03 ~ 12-10）
@@ -93,7 +93,19 @@
     - 顶栏是 32 px 高的 trigger（文本 + 自绘 caret，左右各 10/11 px 内边距），不再有原生箭头贴边问题；
     - 下拉面板复用外观菜单的 surface/line/radius/shadow，标题“服务商模型”，选项 36 px 高、选中项强调色 + ✓；
     - 单模型也能展开；点击外部、Escape、选择后关闭；指针展开不抢焦点，键盘 Enter/Space 展开才聚焦当前项；
-    - 实测 1440 面板 180×81（1 项），390 下 trigger 110 px、面板 180 px 不溢出；在线两项可切换并关闭，离线一项可查看。
+29. **附件上传与模型能力表（12-12）**：按“文本 5 / 图片 10、全文不截断、逐文件确认、缓存长期保留、能力表 + 极小探测”的方案实现：
+    - 新增 agent/capabilities.py（能力表 JSON + 探测）、agent/attachments.py（多模态 content）、services/attachment_service.py（校验/提取/缓存/限额）、agent/llm_client.py 的 probe_capability；AgentLoop.run_turn(attachments=[]) 把文本包成 data 标签、图片转 image_url。
+    - 附件存储全部在 data/attachments/：originals/extracted/images/.tmp；SQLite attachment_files(sha256 唯一) + session_attachments，同一文件不重复提取；缓存不自动清理。
+    - Web：上传/删除/预览/下载/capability 接口；回形针 + 附件条 + 图片缩略图 + 逐文件大文本弹窗；attachment-tray 与 composer/message-list 同为 760 px，实测左右边界 275/1035 完全一致；切换模型后重新检测图片能力。预览/下载用 session token 查询参数，解决 img 不能带自定义头。
+    - CLI：/attach、/attachments、/clear-attachments、/caps；文本逐文件提示字符数并 [y/N]，图片只打印文件名；修过一次 /attachments 被 /attach 前缀抢先匹配的问题。
+    - 回归：新增 7 条附件测试，pytest 95 passed；DOCX 表格、缓存去重、全文 2000 字不截断、文本/图片限额、409 大文本确认、离线图片 sendable=false、能力探测持久化与失效均有断言。
+    - 依赖：python-multipart、pypdf、python-docx；uv.lock 已更新。
+
+30. **静态资源缓存与 Ctrl+V 附件（12-12）**：接用户“Web 上传直接失败、Network 无请求、换浏览器正常”的反馈，定位为浏览器新旧静态资源混用。
+    - 根因：app.js 已是新版，但 api.js 来自 memory cache 的旧版，没有 api.uploadAttachment；调用抛 TypeError 后被 uploadFiles 的 catch 吞成“上传附件失败”，所以既没有 POST，也没有控制台异常。
+    - 修复：M141 中间件对 / 以及 /static/*.js|.mjs|.css|.html 统一设置 Cache-Control: no-cache, must-revalidate，浏览器每次使用前校验；文件未变仍 304，避免不同模块版本错配。
+    - 新增 Ctrl+V：绑定 composer 的 paste；只拦截 clipboardData.items/files 中的图片/文件，纯文本保持默认粘贴；剪贴板图片无文件名时生成 paste-时间.png；复用 uploadFiles、附件条、大小/数量/能力校验；上传/模型忙碌时进入 pasteQueue，结束后自动上传。
+    - 回归：新增 1 条静态资源缓存头测试，pytest 96 passed；Edge/CDP 实测粘贴 PNG、txt 文件均产生 POST 200 和 chip，纯文本 paste 的 defaultPrevented=false。
 
 ## 3. 关键决策与理由
 
@@ -111,6 +123,10 @@
 | 检索阈值分层 | nomic 对无关中文问题也常给 0.65–0.71，单一 0.35 会把“红烧肉”召回；词面命中直接保留，只有纯向量命中才需 0.73 |
 | 模型切换只改运行时、不写 .env | .env 是部署默认值；按会话切换避免多标签互相影响，失败也不会留下半改配置 |
 | 模型列表失败回退当前模型 | /v1/models 是可选能力，不能阻塞首屏；切换时再按列表严格校验，列表不可用则只允许当前模型 |
+| 附件全文不截断、逐文件确认 | 用户明确要求保留全文；截断会让模型“看起来读了但漏了”；把选择权交给用户，后端用 ack_ids 防绕过 |
+| 附件缓存用 SHA-256 内容寻址 | 同一课件换文件名/跨会话上传很常见；按内容去重才能避免重复解析，且路径不可被文件名控制 |
+| 能力未知才探测，失败不写 false | 网络抖动/限流不是“模型不支持”；只有明确 4xx/真实不支持才降为 false，避免误伤模型切换 |
+| 图片不支持时保存但不发送 | 用户上传的图片仍有价值；切换模型后可继续用，静默丢失或强行发送都不对 |
 | 补中文双字词 LIKE 通道 | FTS5 trigram 对 2 字词无效，而“导数/握手/引用”恰是高频查询；双字词通道成本低且可参数化 |
 | `<data>` 属性做 HTML 转义 | section 含 `>` 会截断标签，既让模型看到残片，也留下属性注入面；转义后正文与出处都稳定 |
 | 工具状态用可选回调，默认 `None` | 展示层只关心“调用谁、成功/失败”；编排层不依赖 CLI，评估与单测不会被状态输出污染 |
@@ -126,7 +142,8 @@
 
 - 6 张图逐张目检并手工微调（生命线间距、ER 关系线、状态机节点位置）。
 - 评估用例的期望值（工具集、创建条数范围、关键词）逐条确认，避免"用实现倒推用例"。
-- `README` 中的命令全部实跑过：`pytest` 88 passed、`run_eval.py` 42/42、`eval_retrieval.py` 嵌入可用时 Recall@5 100%、不可用时 92% 快速降级、`--demo --offline` 退出码 0。
+- README 中的命令全部实跑过：pytest 96 passed、run_eval.py 42/42、eval_retrieval.py 嵌入可用时 Recall@5 100%、不可用时 92% 快速降级、--demo --offline 退出码 0。
+- 附件 UI 用 Edge/CDP 实测：上传 txt/长文本/图片、逐文件确认、图片缩略图、发送后消息保留附件、输入栏与消息区同宽；CLI 实测 /attach 的 y/N 与 /attachments。
 
 ## 5. 环境与已知限制
 

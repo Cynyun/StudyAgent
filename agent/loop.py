@@ -12,6 +12,13 @@ import re
 from datetime import date, datetime, timedelta
 from typing import Any, Callable
 
+from agent.attachments import AttachmentInput, build_user_content
+from agent.capabilities import (
+    FUNCTION_CALLING,
+    IMAGE,
+    CapabilityError,
+    CapabilityStore,
+)
 from agent.context import Conversation
 from agent.llm_client import LLMReply, LLMClient, ModelError, ToolCall
 from agent.prompts import (
@@ -77,9 +84,11 @@ class AgentLoop:
         now: Any = None,
         on_tool_event: Callable[..., None] | None = None,
         on_model_event: Callable[..., None] | None = None,
+        capabilities: CapabilityStore | None = None,
     ) -> None:
         self.registry = registry
         self.client = client
+        self.capabilities = capabilities
         self.gate = gate
         self.today = today or date.today()
         self.max_steps = max_steps
@@ -99,6 +108,7 @@ class AgentLoop:
         self._batch_results: list[dict[str, Any]] = []
         self._suppress_pending = False
         self._turn_source = "user_text"
+        self._turn_attachments: list[AttachmentInput] = []
         self.last_decision = NONE
         # 最近一轮由 draft_study_plan 产生的计划；供 Web 层按 plan_id 取 PlanView。
         self.last_plan_id: str | None = None
@@ -112,8 +122,28 @@ class AgentLoop:
         if not hasattr(self.client, "name"):
             raise ModelError("当前模型客户端不支持切换模型")
         self.client.name = name
+        if self.capabilities is not None:
+            self.capabilities.set_client(self.client, model=name)
         log_event("model_changed", model=name)
         return name
+
+    def _ensure_capability(self, capability: str) -> bool:
+        """能力未知时探测；明确不支持或探测暂时失败会抛 CapabilityError。"""
+        if self.capabilities is None:
+            return True
+        return self.capabilities.ensure(capability)
+
+    def check_image_capability(self) -> bool:
+        """供 Web 上传前判断图片是否可发送；不发送图片时不调用。"""
+        return self._ensure_capability(IMAGE)
+
+    def _note_model_failure(self, error: BaseException) -> None:
+        if self.capabilities is None:
+            return
+        message = str(error)
+        if any(item.is_image for item in self._turn_attachments):
+            self.capabilities.note_failure(IMAGE, message)
+        self.capabilities.note_failure(FUNCTION_CALLING, message)
 
     # ------------------------------------------------------------------
     def _begin_turn(self) -> str:
@@ -127,21 +157,38 @@ class AgentLoop:
         self.ctx.approval = None
         self._batch_results = []
         self._suppress_pending = False
+        self._turn_attachments = []
         self.conv.clear_notices()
         return turn_id
 
     # ------------------------------------------------------------------
-    def run_turn(self, text: str, *, source: str = "user_text") -> str:
+    def run_turn(
+        self,
+        text: str,
+        *,
+        source: str = "user_text",
+        attachments: list[AttachmentInput] | None = None,
+    ) -> str:
         text = (text or "").strip()
+        items = list(attachments or [])
         self._turn_source = source
+        self._ensure_capability(FUNCTION_CALLING)
+        if any(item.is_image for item in items):
+            self._ensure_capability(IMAGE)
         turn_id = self._begin_turn()
-        log_event("turn_start", turn_id=turn_id, chars=len(text))
+        self._turn_attachments = items
+        log_event(
+            "turn_start",
+            turn_id=turn_id,
+            chars=len(text),
+            attachments=len(items),
+        )
         log_event("user_message", turn_id=turn_id, text=text)
 
         # 先记录用户输入，再处理确认：确认后回放的工具调用必须排在用户消息之后，
         # 否则会形成 tool 结果早于确认、甚至孤立 tool 消息的非法序列。
         self.conv.note_user_text(text)
-        self.conv.add_user(text)
+        self.conv.add_user(build_user_content(text, items))
         self._handle_confirmation(text)
 
         final = self._run_agent_loop(turn_id)
@@ -180,6 +227,7 @@ class AgentLoop:
         if expected_hash and expected_hash != draft.plan_hash:
             raise GateError("E_PLAN_MISMATCH", "计划已更新，请重新核对后再确认")
 
+        self._ensure_capability(FUNCTION_CALLING)
         turn_id = self._begin_turn()
         self.clear_pending()
         log_event("turn_start", turn_id=turn_id, chars=0, mode="confirm")
@@ -233,6 +281,7 @@ class AgentLoop:
                         reply = self.client.chat(self.conv.view(), self.registry.schemas())
                     except ModelError as exc:
                         log_event("error", turn_id=turn_id, step=step, code="E_MODEL", message=str(exc))
+                        self._note_model_failure(exc)
                         final = self._fallback_after_writes() or (
                             "模型服务暂时不可用，我没有执行任何操作。可以稍后重试，或用 --offline 走演示流程。"
                         )

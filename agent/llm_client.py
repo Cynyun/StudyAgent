@@ -1,6 +1,7 @@
 """M220 模型客户端：OpenAI 兼容接口 + 可离线回放的脚本客户端。"""
 from __future__ import annotations
 
+import base64
 import json
 import time
 from dataclasses import dataclass, field
@@ -45,6 +46,7 @@ class OpenAIClient:
         timeout: float = 30.0,
         retries: int = 2,
         list_timeout: float = 10.0,
+        probe_timeout: float = 10.0,
     ) -> None:
         from openai import OpenAI
 
@@ -53,9 +55,11 @@ class OpenAIClient:
             kwargs["base_url"] = base_url
         self._client = OpenAI(**kwargs)
         self.name = model
+        self.base_url = (base_url or "").strip()
         self.temperature = temperature
         self.retries = retries
         self.list_timeout = list_timeout
+        self.probe_timeout = probe_timeout
 
     def list_models(self) -> list[dict[str, Any]]:
         """读取服务商 /v1/models；列表请求用独立短超时，避免拖住页面。"""
@@ -102,6 +106,97 @@ class OpenAIClient:
                 if attempt < self.retries:
                     time.sleep(0.8 * (attempt + 1))
         raise ModelError(f"模型调用失败：{last_error}")
+
+    def probe_capability(self, capability: str) -> tuple[str, str]:
+        """发一个极小请求探测能力；返回 (supported|unsupported|unknown, detail)。
+
+        只用于能力表未知时，不参与正常对话；不重试，避免一次上传拖很久。
+        """
+        if capability == "image":
+            return self._probe_image()
+        if capability == "function_calling":
+            return self._probe_function_calling()
+        return "unsupported", f"未知能力：{capability}"
+
+    def _probe_image(self) -> tuple[str, str]:
+        tiny_png = (
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk"
+            "+A8AAQUBAScY42YAAAAASUVORK5CYII="
+        )
+        payload = {
+            "model": self.name,
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": "Reply with OK only."},
+                        {
+                            "type": "image_url",
+                            "image_url": {"url": f"data:image/png;base64,{tiny_png}"},
+                        },
+                    ],
+                }
+            ],
+            "max_tokens": 8,
+            "temperature": 0,
+        }
+        try:
+            client = self._client
+            if hasattr(client, "with_options"):
+                client = client.with_options(timeout=self.probe_timeout)
+            client.chat.completions.create(**payload)
+            return "supported", "图片探测成功"
+        except Exception as exc:
+            return _probe_failure(exc)
+
+    def _probe_function_calling(self) -> tuple[str, str]:
+        tool = {
+            "type": "function",
+            "function": {
+                "name": "capability_ping",
+                "description": "Probe whether function calling works.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {},
+                    "required": [],
+                },
+            },
+        }
+        base = {
+            "model": self.name,
+            "messages": [{"role": "user", "content": "Call capability_ping once."}],
+            "tools": [tool],
+            "max_tokens": 16,
+            "temperature": 0,
+        }
+        client = self._client
+        if hasattr(client, "with_options"):
+            client = client.with_options(timeout=self.probe_timeout)
+        try:
+            client.chat.completions.create(
+                **base,
+                tool_choice={"type": "function", "function": {"name": "capability_ping"}},
+            )
+            return "supported", "工具调用探测成功"
+        except Exception as exc:
+            message = str(exc).lower()
+            status = getattr(exc, "status_code", None)
+            if status == 400 and "tool_choice" in message:
+                # 有些兼容服务支持 tools 但不支持强制 tool_choice，退回 auto 再探一次。
+                try:
+                    client.chat.completions.create(**base, tool_choice="auto")
+                    return "supported", "工具调用探测成功（auto）"
+                except Exception as inner:
+                    return _probe_failure(inner)
+            return _probe_failure(exc)
+
+
+def _probe_failure(exc: Exception) -> tuple[str, str]:
+    detail = f"{exc.__class__.__name__}: {exc}"
+    status = getattr(exc, "status_code", None)
+    if status in {400, 404, 415, 422}:
+        return "unsupported", detail
+    return "unknown", detail
 
 
 def _parse(response: Any) -> LLMReply:

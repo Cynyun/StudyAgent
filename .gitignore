@@ -17,3 +17,4 @@ logs/
 pytest-of-*/
 data/*.db-wal
 data/*.db-shm
+data/attachments/

@@ -476,3 +476,12 @@ def test_validation_errors_use_envelope(web):
     )
     assert too_long.status_code == 400
     assert too_long.json()["error"]["code"] == "E_VALIDATION"
+
+
+def test_static_assets_revalidate(web):
+    """HTML/JS/CSS 不能长期命中 memory cache，否则 app.js 与 api.js 会版本错配。"""
+    client, _, _, _ = web
+    for path in ("/", "/static/js/app.js", "/static/js/api.js", "/static/css/app.css"):
+        response = client.get(path)
+        assert response.status_code == 200, path
+        assert "no-cache" in response.headers.get("cache-control", ""), path

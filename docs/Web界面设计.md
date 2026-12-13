@@ -27,6 +27,7 @@
 | G4 | 刷新不丢会话 | 同一标签页刷新后恢复消息、计划卡片与待确认状态 |
 | G5 | 不绕过 Agent | Web 层没有 create_task 的直连入口；写入只能由 Agent 在确认后调用工具 |
 | G6 | 可交接、可测试 | 接口有稳定 DTO；离线模式可复现全部 UI 流程；有 API 自动化测试 |
+| G7 | 附件输入 | 文本/PDF/DOCX 全文与图片可上传；超过 1000 字逐附件确认；图片能力不支持时明确提示且不发送；附件条不改变输入栏宽度 | 上传/确认/发送/预览/删除均可用；输入栏与消息区左右边界一致 |
 
 ### 1.2 非目标（v1 明确不做）
 
@@ -34,7 +35,7 @@
 - 云端部署、HTTPS 证书、反向代理配置。
 - Token 级流式输出（逐字打字机）；v1 只做“阶段级”状态提示，见 6.3。
 - 在网页里编辑计划条目、勾选部分条目、拖拽改期；计划只能整体确认、拒绝或让 Agent 重新生成。
-- 文件上传、资料入库管理后台；资料仍由 scripts/index_materials.py 离线建索引。
+- 资料入库管理后台；附件只作为当前对话上下文，不自动加入 RAG 索引。
 - 直接展示原始日志文件、工具入参 JSON、系统提示词或 API Key。
 
 > 如果后续要做逐条编辑或 SSE 流式输出，按第 13 节的扩展点单独排期，不要塞进 v1。
@@ -63,6 +64,7 @@
 | S6 拒绝/修改 | 点“暂不创建”或说“改成周六不排” | 旧计划标记 REJECTED/SUPERSEDED；不写库 | F09 |
 | S7 工具失败 | 数据库/模型异常 | 显示失败工具与错误码；助手不谎报成功 | F09 |
 | S8 刷新恢复 | F5 | 消息、计划卡片、待确认按钮恢复 | F07 |
+| S9 上传附件 | 选择 PDF/图片，输入“总结这份资料” | 附件 chip/缩略图；超过 1000 字逐项确认；发送后消息保留附件；图片能力不支持时提示且不发送 | F11 |
 
 ---
 
@@ -289,6 +291,27 @@
 - 左右栏收起按钮改为贴边竖向把手（18×44 px，展开态）；收起后面板 `display:none`，grid 对应列变为 0，不再保留 48 px 窄条。屏幕左右边缘顶部各出现一个 22×44 px 悬浮恢复按钮（方向与收起按钮相反，与展开态把手同高），覆盖在内容之上、不占布局宽度；左右收起时主区顶栏自动增加对应侧内边距，避免与日期/连接状态重叠；hover/focus 使用强调色，手机端隐藏，键盘与 `aria-expanded` 行为不变。
 - 历史刷新按钮只在按钮内部反馈：请求中 `↻` 旋转并禁用，成功后短暂显示绿色 `✓` 回弹，失败显示红色抖动；不弹全局 toast，自动刷新时不播放动画，`prefers-reduced-motion` 下关闭旋转/抖动。
 
+### 5.11 附件上传
+
+- 输入框左侧回形针按钮打开文件选择；支持选择、拖入输入框，单条消息文本/PDF/DOCX 合计最多 5 个、图片最多 10 张。
+- 选择后立即上传，输入框上方出现 attachment-tray；文本 chip 显示文件名、字符数/页数，图片 chip 显示缩略图。
+- 文本附件提取后超过 1000 字时，逐文件弹出确认对话框；取消后文件仍保存在缓存，但不加入本轮消息；确认后才允许发送。
+- 图片按模型能力表判断：能力未知时服务端先做极小探测；明确不支持时 chip 显示“当前模型不可发送”，发送按钮禁用；切换模型后重新检测。
+- 发送成功后 chip 清空；用户消息气泡下保留附件文件名或图片缩略图。
+- attachment-tray 与 composer、message-list 共用 760 px 宽度；chip 只在 tray 内横向滚动，不撑宽输入栏。
+- 图片预览/下载使用当前会话 token 查询参数（img 标签不能带自定义请求头），token 必须与路径 sid 一致。
+- 存储、能力表与接口细节见 [附件上传设计.md](附件上传设计.md)。
+
+### 5.12 剪贴板上传（Ctrl+V）
+
+- 焦点在输入框时监听 paste；剪贴板里只要存在图片或文件，就用 DataTransfer.items/files 取 File，preventDefault 后复用 5.11 的上传流程。
+- 只拦截图片/文件；纯文本粘贴保持浏览器默认行为，不强行变成附件。
+- 剪贴板截图通常没有文件名，前端生成 paste-YYYYMMDDHHmmss.png；已有文件名则保留。
+- 多张图片/多个文件按顺序上传，仍受 5/10 个、10 MB、5 MB、30 MB 限制。
+- 正在上传或模型正在处理时，粘贴的文件进入 pasteQueue，结束后自动上传；提示“已加入附件队列”。
+- 不自动发送；仍由用户核对附件 chip 后点发送。
+- 当前不支持从 text/html 远程图片、BMP/TIFF 自动转换；遇到不支持类型由服务端返回明确错误。
+
 ---
 
 ## 6. HTTP 接口契约
@@ -305,9 +328,10 @@
 ~~~
 
 - X-Session-Id：除 POST /sessions、GET /health、GET /api/history* 外必须携带；缺失/未知 → 404 E_SESSION_NOT_FOUND。历史接口只读，按随机 session_id 取快照。
-- Content-Type: application/json；请求体上限 8 KB；text 1–2000 字。
+- Content-Type: application/json；普通请求体上限 8 KB，附件上传例外（单文件 ≤10 MB，单条消息总计 ≤30 MB）；text 1–2000 字。
 - 不使用 Cookie 做会话（避免 CSRF 与多标签页串话）；会话 ID 只放 sessionStorage 与请求头。
 - 不返回系统提示词、工具入参、API Key、日志原文。
+- 静态资源缓存：`/` 与 `/static/*.js|.mjs|.css|.html` 返回 `Cache-Control: no-cache, must-revalidate`；未变化时仍可 304，但禁止直接复用 memory cache，避免 app.js 与 api.js 版本错配。
 
 ### 6.2 端点总表
 
@@ -317,6 +341,11 @@
 | GET | /api/tools | 已注册工具与展示文案（来自 tools.json） | 200 | — |
 | GET | /api/models | 服务商模型列表；不可用时回退当前模型并带 warning | 200 | — |
 | POST | /api/sessions/{sid}/model | 切换当前会话模型（请求体 `{"model": "..."}`） | 200 | E_SESSION_NOT_FOUND、E_BUSY、E_MODEL |
+| GET | /api/sessions/{sid}/capability | 当前模型图片能力（可触发极小探测） | 200 | E_SESSION_NOT_FOUND |
+| POST | /api/sessions/{sid}/attachments | multipart 上传附件 | 200 | E_BUSY、E_ATTACHMENT_TYPE/SIZE/PARSE、E_CAPABILITY_UNKNOWN |
+| DELETE | /api/sessions/{sid}/attachments/{id} | 删除会话附件关联（缓存保留） | 200 | E_ATTACHMENT_NOT_FOUND |
+| GET | /api/sessions/{sid}/attachments/{id}/preview?token= | 图片/文本预览；允许 session token 代替头 | 200 | E_ATTACHMENT_NOT_FOUND、E_SESSION_NOT_FOUND |
+| GET | /api/sessions/{sid}/attachments/{id}/download?token= | 下载原文件 | 200 | E_ATTACHMENT_NOT_FOUND、E_SESSION_NOT_FOUND |
 | GET | /api/history?limit=8 | 最近对话 + 最近创建 + 学习概览 | 200 | E_DB |
 | GET | /api/history/sessions/{id} | 只读历史详情（消息/计划快照/工具事件） | 200 | E_SESSION_NOT_FOUND、E_DB |
 | GET | /api/overview/tasks?status=open\|done | 学习概览：待办/已完成列表（只读） | 200 | E_VALIDATION、E_DB |
@@ -359,6 +388,7 @@
 - 同一会话同时只允许一个轮次；第二个请求立即 409 E_BUSY，不排队。
 - 客户端轮询 /state 获取阶段；/messages 的响应包含本轮完整结果。
 - 不提供“取消正在生成的回复”；v1 若客户端断开，服务端继续跑完并写入会话，刷新后可看到结果。
+- POST /messages 请求体：{"text": "...", "attachment_ids": ["att_..."], "large_text_ack_ids": ["att_..."]}；attachment_ids 与 large_text_ack_ids 均可省略。文本附件超过 1000 字但未列入 ack 时返回 409 E_ATTACHMENT_CONFIRM，且不调用模型。
 
 ### 6.4 DTO
 
@@ -388,6 +418,7 @@ TranscriptItem：
 | turn_id | string? | 关联执行轮次 |
 | tool_events | ToolEvent[] | 该助手消息对应的工具轨迹 |
 | plan | PlanView? | 该轮生成的计划快照 |
+| attachments | AttachmentView[] | 用户消息携带的附件；含 attachment_id/filename/kind/mime/char_count/page_count/preview_url/download_url |
 
 #### PlanView
 
@@ -498,6 +529,15 @@ TaskBrief：task_id、title、course、due_at、priority、status、duplicate。
 | E_MODEL | 502 | 模型服务暂时不可用，我没有执行任何操作 | 模型调用失败（若 Agent 已兜底则仍 200） |
 | E_DB | 500 | 写入失败，本次没有创建成功 | SQLite 异常 |
 | E_INTERNAL | 500 | 服务内部错误，请查看日志 | 未预期异常 |
+| E_ATTACHMENT_TYPE | 400 | 不支持这个文件类型 | 扩展名/文件头不在白名单 |
+| E_ATTACHMENT_EMPTY | 400 | 文件为空 | 0 字节 |
+| E_ATTACHMENT_SIZE | 400 | 附件超过大小限制 | 单文件 >10 MB、图片 >5 MB 或总量 >30 MB |
+| E_ATTACHMENT_LIMIT | 400 | 附件数量超过限制 | 文本 >5 或图片 >10 |
+| E_ATTACHMENT_CONFIRM | 409 | 该附件较长，请先确认是否加入模型 | 大文本未列入 large_text_ack_ids |
+| E_ATTACHMENT_NOT_FOUND | 404 | 附件不存在或不属于当前会话 | 跨会话/已删除 |
+| E_ATTACHMENT_PARSE | 422 | 附件解析失败 | PDF/DOCX 损坏 |
+| E_CAPABILITY_UNSUPPORTED | 409 | 当前模型不支持该能力 | 能力表/探测明确 false |
+| E_CAPABILITY_UNKNOWN | 503 | 暂时无法确认模型能力，请稍后重试 | 探测超时/限流/5xx |
 
 > Agent 自身已经把模型错误、工具错误转成可读回复；HTTP 错误码只用于**接口层**拒绝（未执行/未写入）。不要把工具失败一律变成 500，否则前端无法区分“业务失败”和“服务坏了”。
 

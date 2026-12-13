@@ -9,6 +9,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
+from agent.capabilities import CapabilityStore
 from agent.llm_client import build_client
 from agent.loop import AgentLoop
 from app.config import Config
@@ -86,6 +87,13 @@ def build_loop(
     gate = ConfirmGate(ttl_seconds=config.confirm_ttl_seconds)
     registry = build_registry()
     llm = client or build_client(config)
+    capabilities = CapabilityStore(
+        config.capabilities_path,
+        client=llm,
+        base_url=config.base_url,
+        model=getattr(llm, "name", config.model),
+        offline=config.offline,
+    )
     loop = AgentLoop(
         registry,
         llm,
@@ -95,6 +103,7 @@ def build_loop(
         max_steps=config.max_steps,
         on_tool_event=on_tool_event,
         on_model_event=on_model_event,
+        capabilities=capabilities,
     )
     loop.ctx.traces["materials_dir"] = str(config.materials_dir)
     loop.ctx.traces["rag"] = config.rag_settings()

@@ -83,7 +83,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.once:
             print(loop.run_turn(args.once))
             return 0
-        return run_repl(loop, config.log_path)
+        return run_repl(loop, config.log_path, config)
     finally:
         db.close()
 

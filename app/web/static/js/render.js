@@ -120,6 +120,8 @@ export function messageElement(message, handlers = {}) {
   if (role === "user") {
     const wrap = el("div", "message message-user");
     wrap.appendChild(el("div", "bubble", message.text || ""));
+    const attachments = Array.isArray(message.attachments) ? message.attachments : [];
+    if (attachments.length) wrap.appendChild(attachmentList(attachments));
     return wrap;
   }
   if (role === "system") {
@@ -142,6 +144,28 @@ export function messageElement(message, handlers = {}) {
   if (events.length) wrap.appendChild(toolTimeline(events));
   if (message.plan) wrap.appendChild(planCard(message.plan, handlers));
   return wrap;
+}
+
+function attachmentList(attachments) {
+  const list = el("div", "message-attachments");
+  for (const attachment of attachments) {
+    if (!attachment) continue;
+    if (attachment.kind === "image" && attachment.preview_url) {
+      const image = document.createElement("img");
+      image.className = "message-attachment-image";
+      image.src = attachment.preview_url;
+      image.alt = attachment.filename || "上传的图片";
+      image.loading = "lazy";
+      list.appendChild(image);
+      continue;
+    }
+    const file = el("span", "message-attachment-file");
+    file.appendChild(el("strong", null, attachment.filename || "附件"));
+    const size = attachment.kind === "image" ? "图片" : `${Number(attachment.char_count || 0)} 字`;
+    file.appendChild(el("span", null, size));
+    list.appendChild(file);
+  }
+  return list;
 }
 
 /* ------------------------------------------------------------ 工具时间线 */

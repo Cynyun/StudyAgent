@@ -13,7 +13,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, Request, Response
+from fastapi import FastAPI, File, Request, Response, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -37,12 +37,20 @@ from repositories import history_repo
 from repositories.db import Database
 from safety.confirmation import GateError
 from services.assignment_service import query_assignments
+from services.attachment_service import (
+    AttachmentError,
+    MAX_FILE_BYTES,
+    delete_session_attachment,
+    get_attachment,
+    store_upload,
+)
 from services.task_service import query_tasks, sort_tasks
 
 _PACKAGE_DIR = Path(__file__).resolve().parent
 _STATIC_DIR = _PACKAGE_DIR / "static"
 _INDEX_FILE = _STATIC_DIR / "index.html"
 _MAX_BODY_BYTES = 8 * 1024
+_MAX_UPLOAD_BYTES = 11 * 1024 * 1024
 
 SECURITY_HEADERS = {
     "Content-Security-Policy": (
@@ -65,6 +73,21 @@ def _require_session(request: Request, sid: str) -> WebSession:
     if session is None:
         raise AppError("E_SESSION_NOT_FOUND")
     return session
+
+
+def _require_preview_session(request: Request, sid: str, token: str | None) -> WebSession:
+    """图片 <img> 不能带自定义头：仅预览/下载允许用当前会话 ID 作为查询 token。
+
+    这是本地单用户应用的折中；session_id 本身已经是前端持有的能力凭证，
+    且 token 必须与路径 sid 完全一致，不能访问其他会话。
+    """
+    if token == sid:
+        manager: WebSessionManager = request.app.state.manager
+        session = manager.get(sid)
+        if session is None:
+            raise AppError("E_SESSION_NOT_FOUND")
+        return session
+    return _require_session(request, sid)
 
 
 def _registry_tools() -> list[dict[str, Any]]:
@@ -118,17 +141,32 @@ def create_app(
         if request.method in {"POST", "PUT", "PATCH"}:
             length = request.headers.get("content-length")
             if length is not None:
+                is_upload = request.url.path.rstrip("/").endswith("/attachments")
+                limit = _MAX_UPLOAD_BYTES if is_upload else _MAX_BODY_BYTES
                 try:
-                    if int(length) > _MAX_BODY_BYTES:
+                    if int(length) > limit:
+                        message = (
+                            "单个附件不能超过 10 MB"
+                            if is_upload
+                            else "请求体不能超过 8 KB"
+                        )
                         return JSONResponse(
                             status_code=400,
-                            content=error_envelope("E_VALIDATION", "请求体不能超过 8 KB"),
+                            content=error_envelope("E_VALIDATION", message),
                         )
                 except ValueError:
                     pass
         response = await call_next(request)
         for key, value in SECURITY_HEADERS.items():
             response.headers.setdefault(key, value)
+        path = request.url.path
+        # 入口 HTML 与 JS/CSS 必须每次重新校验：否则浏览器可能同时持有
+        # 新 app.js 与旧 api.js，出现“有报错但无请求”的版本错配。
+        if path == "/" or (
+            path.startswith("/static/")
+            and path.endswith((".html", ".js", ".mjs", ".css"))
+        ):
+            response.headers["Cache-Control"] = "no-cache, must-revalidate"
         return response
 
     # --- 异常统一转封套 ---------------------------------------------
@@ -351,6 +389,12 @@ def create_app(
             raise AppError("E_MODEL", str(exc), field="model") from exc
         return ok_envelope({"session_id": sid, "model": name}, started=started)
 
+    @app.get("/api/sessions/{sid}/capability")
+    def image_capability(sid: str, request: Request) -> dict[str, Any]:
+        started = time.perf_counter()
+        session = _require_session(request, sid)
+        return ok_envelope(session.image_capability(), started=started)
+
     @app.get("/api/sessions/{sid}/state")
     def get_state(sid: str, request: Request) -> dict[str, Any]:
         started = time.perf_counter()
@@ -361,8 +405,105 @@ def create_app(
     def post_message(sid: str, body: MessageRequest, request: Request) -> dict[str, Any]:
         started = time.perf_counter()
         session = _require_session(request, sid)
-        turn = session.run_message(body.text)
+        turn = session.run_message(
+            body.text,
+            attachment_ids=body.attachment_ids,
+            large_text_ack_ids=body.large_text_ack_ids,
+        )
         return ok_envelope(turn, started=started)
+
+    # --- 附件 -------------------------------------------------------
+    def _attachment_view(session: WebSession, view: dict[str, Any]) -> dict[str, Any]:
+        item = dict(view)
+        attachment_id = str(item.get("attachment_id"))
+        item["preview_url"] = (
+            f"/api/sessions/{session.session_id}/attachments/{attachment_id}/preview"
+            f"?token={session.session_id}"
+        )
+        item["download_url"] = (
+            f"/api/sessions/{session.session_id}/attachments/{attachment_id}/download"
+            f"?token={session.session_id}"
+        )
+        if item.get("kind") == "image":
+            capability = session.image_capability()
+            item["sendable"] = bool(capability["sendable"])
+            item["capability_code"] = capability["code"]
+            item["capability_message"] = capability["message"]
+        else:
+            item["sendable"] = True
+            item["capability_code"] = None
+            item["capability_message"] = None
+        return item
+
+    @app.post("/api/sessions/{sid}/attachments")
+    async def upload_attachment(
+        sid: str, request: Request, file: UploadFile = File(...)
+    ) -> dict[str, Any]:
+        started = time.perf_counter()
+        session = _require_session(request, sid)
+        if session.turn_lock.locked():
+            raise AppError("E_BUSY")
+        filename = file.filename or "attachment"
+        data = await file.read(MAX_FILE_BYTES + 1)
+        if len(data) > MAX_FILE_BYTES:
+            raise AppError("E_ATTACHMENT_SIZE", "单个文件不能超过 10 MB", field="file")
+        try:
+            view = store_upload(
+                session.db,
+                session.config.attachments_dir,
+                session.session_id,
+                filename,
+                data,
+            )
+        except AttachmentError as exc:
+            raise AppError(exc.code, exc.message, field=exc.field) from exc
+        return ok_envelope(_attachment_view(session, view), started=started)
+
+    @app.delete("/api/sessions/{sid}/attachments/{attachment_id}")
+    def remove_attachment(
+        sid: str, attachment_id: str, request: Request
+    ) -> dict[str, Any]:
+        started = time.perf_counter()
+        session = _require_session(request, sid)
+        removed = delete_session_attachment(session.db, session.session_id, attachment_id)
+        if not removed:
+            raise AppError("E_ATTACHMENT_NOT_FOUND", "附件不存在或不属于当前会话")
+        return ok_envelope({"removed": True, "attachment_id": attachment_id}, started=started)
+
+    @app.get("/api/sessions/{sid}/attachments/{attachment_id}/preview")
+    def preview_attachment(
+        sid: str, attachment_id: str, request: Request, token: str | None = None
+    ) -> FileResponse:
+        session = _require_preview_session(request, sid, token)
+        try:
+            row = get_attachment(session.db, session.session_id, attachment_id)
+        except AttachmentError as exc:
+            raise AppError(exc.code, exc.message) from exc
+        path = Path(session.config.attachments_dir).resolve() / row["original_path"]
+        if not path.exists():
+            raise AppError("E_ATTACHMENT_MISSING", "附件文件已丢失")
+        return FileResponse(
+            path,
+            media_type=row.get("mime") or "application/octet-stream",
+        )
+
+    @app.get("/api/sessions/{sid}/attachments/{attachment_id}/download")
+    def download_attachment(
+        sid: str, attachment_id: str, request: Request, token: str | None = None
+    ) -> FileResponse:
+        session = _require_preview_session(request, sid, token)
+        try:
+            row = get_attachment(session.db, session.session_id, attachment_id)
+        except AttachmentError as exc:
+            raise AppError(exc.code, exc.message) from exc
+        path = Path(session.config.attachments_dir).resolve() / row["original_path"]
+        if not path.exists():
+            raise AppError("E_ATTACHMENT_MISSING", "附件文件已丢失")
+        return FileResponse(
+            path,
+            media_type=row.get("mime") or "application/octet-stream",
+            filename=row.get("filename") or "attachment",
+        )
 
     @app.post("/api/sessions/{sid}/plans/{plan_id}/confirm")
     def confirm_plan(

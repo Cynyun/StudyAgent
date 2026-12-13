@@ -12,6 +12,7 @@ import time
 from datetime import datetime
 from typing import Any
 
+from agent.capabilities import CapabilityError
 from agent.context import NOTICE_PREFIX
 from agent.loop import AgentLoop
 from app.config import Config
@@ -20,6 +21,10 @@ from app.web.tools_catalog import load_tools
 from observability import trace
 from repositories import history_repo
 from repositories.db import Database
+from services.attachment_service import (
+    AttachmentError,
+    resolve_for_send,
+)
 from safety.confirmation import GateError, PlanState
 
 
@@ -90,12 +95,50 @@ class WebSession:
         finally:
             self.turn_lock.release()
 
-    def run_message(self, text: str) -> dict[str, Any]:
-        pending_before = self.loop.gate.latest()
-        self._begin_turn("message")
-        self._append_message("user", text)
+    def image_capability(self) -> dict[str, Any]:
+        """图片上传后的可发送性；未知时在这里做一次极小探测。"""
         try:
-            reply = self.loop.run_turn(text, source="ui")
+            self.loop.check_image_capability()
+            return {"sendable": True, "code": None, "message": None}
+        except CapabilityError as exc:
+            return {"sendable": False, "code": exc.code, "message": exc.message}
+
+    def run_message(
+        self,
+        text: str,
+        *,
+        attachment_ids: list[str] | None = None,
+        large_text_ack_ids: list[str] | None = None,
+    ) -> dict[str, Any]:
+        pending_before = self.loop.gate.latest()
+        try:
+            inputs = resolve_for_send(
+                self.db,
+                self.config.attachments_dir,
+                self.session_id,
+                attachment_ids or [],
+                ack_ids=large_text_ack_ids or [],
+            )
+        except AttachmentError as exc:
+            raise AppError(exc.code, exc.message, field=exc.field) from exc
+        self._begin_turn("message")
+        self._append_message(
+            "user",
+            text,
+            attachments=[
+                {
+                    "attachment_id": item.attachment_id,
+                    "filename": item.filename,
+                    "kind": item.kind,
+                    "mime": item.mime,
+                    "char_count": item.char_count,
+                    "page_count": item.page_count,
+                }
+                for item in inputs
+            ],
+        )
+        try:
+            reply = self.loop.run_turn(text, source="ui", attachments=inputs)
             plan_id_for_turn = self._settle_prior_plan(pending_before)
             turn = self._build_turn(
                 reply,
@@ -106,6 +149,9 @@ class WebSession:
         except GateError as exc:
             self._finish_turn(exc.message)
             raise AppError(exc.code, exc.message, field=exc.field) from exc
+        except CapabilityError as exc:
+            self._finish_turn(exc.code)
+            raise AppError(exc.code, exc.message) from exc
         except Exception as exc:  # pragma: no cover - 兜底映射
             self._finish_turn("E_INTERNAL")
             raise AppError("E_INTERNAL", f"服务内部错误：{exc.__class__.__name__}") from exc
@@ -337,6 +383,7 @@ class WebSession:
         turn_id: str | None = None,
         tool_events: list[dict[str, Any]] | None = None,
         plan: dict[str, Any] | None = None,
+        attachments: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         self._msg_seq += 1
         item = {
@@ -347,6 +394,7 @@ class WebSession:
             "turn_id": turn_id,
             "tool_events": tool_events or [],
             "plan": plan,
+            "attachments": attachments or [],
         }
         self.transcript.append(item)
         return item
@@ -519,8 +567,21 @@ class WebSession:
         # 展示文案（标题、说明、点击提示词）只来自 tools.json，不在代码里写死。
         return load_tools()
 
-    @staticmethod
-    def _copy_message(item: dict[str, Any]) -> dict[str, Any]:
+    def _copy_message(self, item: dict[str, Any]) -> dict[str, Any]:
+        attachments = []
+        for raw in item.get("attachments") or []:
+            attachment = dict(raw)
+            attachment_id = str(attachment.get("attachment_id") or "")
+            if attachment_id:
+                attachment["preview_url"] = (
+                    f"/api/sessions/{self.session_id}/attachments/{attachment_id}/preview"
+                    f"?token={self.session_id}"
+                )
+                attachment["download_url"] = (
+                    f"/api/sessions/{self.session_id}/attachments/{attachment_id}/download"
+                    f"?token={self.session_id}"
+                )
+            attachments.append(attachment)
         return {
             "id": item["id"],
             "role": item["role"],
@@ -529,6 +590,7 @@ class WebSession:
             "turn_id": item.get("turn_id"),
             "tool_events": list(item.get("tool_events") or []),
             "plan": item.get("plan"),
+            "attachments": attachments,
         }
 
     # ------------------------------------------------------------------

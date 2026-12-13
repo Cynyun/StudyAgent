@@ -25,6 +25,17 @@ ERROR_STATUS: dict[str, int] = {
     "E_DB": 500,
     "E_INTERNAL": 500,
     "E_FORBIDDEN": 403,
+    "E_ATTACHMENT_TYPE": 400,
+    "E_ATTACHMENT_EMPTY": 400,
+    "E_ATTACHMENT_SIZE": 400,
+    "E_ATTACHMENT_LIMIT": 400,
+    "E_ATTACHMENT_CONFIRM": 409,
+    "E_ATTACHMENT_NOT_FOUND": 404,
+    "E_ATTACHMENT_MISSING": 404,
+    "E_ATTACHMENT_PARSE": 422,
+    "E_ATTACHMENT_DEPENDENCY": 500,
+    "E_CAPABILITY_UNSUPPORTED": 409,
+    "E_CAPABILITY_UNKNOWN": 503,
 }
 
 ERROR_MESSAGES: dict[str, str] = {
@@ -39,6 +50,17 @@ ERROR_MESSAGES: dict[str, str] = {
     "E_DB": "写入失败，本次没有创建成功",
     "E_INTERNAL": "服务内部错误，请查看日志",
     "E_FORBIDDEN": "没有权限执行该操作",
+    "E_ATTACHMENT_TYPE": "不支持这个文件类型",
+    "E_ATTACHMENT_EMPTY": "文件为空",
+    "E_ATTACHMENT_SIZE": "附件超过大小限制",
+    "E_ATTACHMENT_LIMIT": "附件数量超过限制（文本 5 个 / 图片 10 张）",
+    "E_ATTACHMENT_CONFIRM": "该附件较长，请先确认是否加入模型",
+    "E_ATTACHMENT_NOT_FOUND": "附件不存在或不属于当前会话",
+    "E_ATTACHMENT_MISSING": "附件文件已丢失",
+    "E_ATTACHMENT_PARSE": "附件解析失败",
+    "E_ATTACHMENT_DEPENDENCY": "缺少附件解析依赖",
+    "E_CAPABILITY_UNSUPPORTED": "当前模型不支持该能力",
+    "E_CAPABILITY_UNKNOWN": "暂时无法确认模型能力，请稍后重试",
 }
 
 
@@ -62,6 +84,8 @@ class AppError(Exception):
 
 class MessageRequest(BaseModel):
     text: str = Field(min_length=1, max_length=2000)
+    attachment_ids: list[str] = Field(default_factory=list, max_length=15)
+    large_text_ack_ids: list[str] = Field(default_factory=list, max_length=15)
 
     @field_validator("text")
     @classmethod
@@ -72,6 +96,19 @@ class MessageRequest(BaseModel):
         if len(text) > 2000:
             raise ValueError("消息不能超过 2000 个字")
         return text
+
+    @field_validator("attachment_ids", "large_text_ack_ids")
+    @classmethod
+    def _clean_ids(cls, value: list[str]) -> list[str]:
+        result = []
+        for item in value or []:
+            text = str(item or "").strip()
+            if not text:
+                continue
+            if len(text) > 80:
+                raise ValueError("附件 ID 不合法")
+            result.append(text)
+        return result
 
 
 class ModelRequest(BaseModel):

@@ -48,7 +48,7 @@ class Conversation:
         return {"last_course": self.last_course, "last_due_before": self.last_due_before}
 
     # --- 消息 -------------------------------------------------------
-    def add_user(self, text: str) -> None:
+    def add_user(self, text: str | list[dict[str, Any]]) -> None:
         self.messages.append({"role": "user", "content": text})
 
     def add_assistant(self, content: str, tool_calls: list[dict[str, Any]] | None = None) -> None:

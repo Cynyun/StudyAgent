@@ -36,6 +36,10 @@ class Config:
     rag_schema_path: Path = field(default_factory=lambda: PROJECT_ROOT / "data" / "rag_schema.sql")
     seed_path: Path = field(default_factory=lambda: PROJECT_ROOT / "data" / "seed.sql")
     materials_dir: Path = field(default_factory=lambda: PROJECT_ROOT / "materials")
+    attachments_dir: Path = field(default_factory=lambda: PROJECT_ROOT / "data" / "attachments")
+    capabilities_path: Path = field(
+        default_factory=lambda: PROJECT_ROOT / "config" / "model_capabilities.json"
+    )
     model: str = "gpt-4o-mini"
     default_model: str = "gpt-4o-mini"
     api_key: str = ""
@@ -113,4 +117,10 @@ def load_config(offline: bool | None = None, model: str | None = None) -> Config
     materials_override = os.getenv("STUDYAGENT_MATERIALS", "").strip()
     if materials_override:
         config.materials_dir = Path(materials_override)
+    attachments_override = os.getenv("STUDYAGENT_ATTACHMENTS", "").strip()
+    if attachments_override:
+        config.attachments_dir = Path(attachments_override)
+    capabilities_override = os.getenv("STUDYAGENT_CAPABILITIES", "").strip()
+    if capabilities_override:
+        config.capabilities_path = Path(capabilities_override)
     return config

@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "updated_at": "2026-12-12T21:39:54+08:00",
+  "models": {
+    "https://api.deepseek.com|deepseek-flash": {
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "function_calling": true,
+      "context_window": null,
+      "max_output_tokens": null,
+      "status": "known",
+      "source": "probe",
+      "last_checked_at": "2026-12-12T21:39:54+08:00",
+      "last_success_at": "2026-12-12T21:39:54+08:00",
+      "last_error": null
+    }
+  }
+}

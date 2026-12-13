@@ -13,6 +13,7 @@
 | 结合截止时间与每日可用时长排学习计划（只读草案） | draft_study_plan | P3-F04 |
 | 用户确认后逐条写入待办（去重 + 审计） | create_task | P3-F05 |
 | 本地课程资料混合检索（向量 + BM25，带出处；选做） | search_materials | P3-F10 |
+| 上传文本/PDF/DOCX/图片，作为当前对话附件（全文不截断、逐文件确认） | CLI /attach、Web 回形针、多模态消息 | P3-F11 |
 
 多步链路：get_assignments → get_tasks → draft_study_plan → 用户确认 → create_task ×N → 汇总答复。批量变更：get_tasks → update_task/delete_task ×N（登记）→ 一次确认 → 按顺序重放 → change_audit；批次含删除时必须说“确认删除”。
 
@@ -68,6 +69,19 @@ STUDYAGENT_DEFAULT_MODEL=gpt-4o-mini       # 默认模型
 
 - CLI：/model 列出服务商模型，/model <model-id> 切换当前进程使用的模型；
 - Web：顶栏模型名是一个下拉框，选项来自服务商 /v1/models；切换只影响当前会话，新会话回到默认模型。--model 仍可覆盖默认值。
+
+### 附件上传
+
+CLI 用 /attach，Web 用输入框左侧回形针、直接拖入，或在输入框里 **Ctrl+V 粘贴图片/文件**；支持 txt/md/csv/json/log/源码、PDF（全部页面）、DOCX、PNG/JPG/WebP。
+
+- Web 粘贴只拦截图片/文件；纯文本仍按普通粘贴处理，不会强行变成附件。
+- 单条消息文本类最多 5 个、图片最多 10 张；单文件 10 MB、图片 5 MB、总量 30 MB。
+- 文本全文进入当前上下文，不截断；提取超过 1000 字时逐文件确认，取消则只保留缓存。
+- 图片按多模态消息发送；能力未知时服务端发极小请求探测，明确不支持时保存并预览但不发送。
+- 提取文本与图片存在 data/attachments，SQLite 用 SHA-256 去重；缓存长期保留，不写系统临时目录。
+- 模型能力表在 config/model_capabilities.json；超时/限流只标 degraded，不误判为不支持。
+- 入口 HTML 与 JS/CSS 使用 `Cache-Control: no-cache`，避免升级后新旧 `app.js`/`api.js` 混用；若浏览器仍拿旧缓存，先 `Ctrl+Shift+R` 或开 InPrivate 窗口。
+- 详见 [docs/附件上传设计.md](docs/附件上传设计.md)。
 
 运行时会在终端实时显示工具调用状态，只显示工具名与结果，不打印参数/JSON：
 
@@ -126,7 +140,7 @@ STUDYAGENT_RETRIES=1      # 默认 2；慢模型可减少重试次数
 
 | 命令 | 说明 |
 | --- | --- |
-| `python app\main.py` | 交互式 REPL（`/help` `/tools` `/model` `/reset` `/log` `/quit`） |
+| `python app\main.py` | 交互式 REPL（`/help` `/tools` `/model` `/attach` `/attachments` `/clear-attachments` `/caps` `/reset` `/log` `/quit`） |
 | `python app\main.py --once "我有哪些作业"` | 只跑一轮后退出 |
 | `python app\main.py --demo --offline` | 四轮固定演示 |
 | `python app\main.py --web [--offline] [--port 8001]` | 启动本地 Web 界面（默认 127.0.0.1:8000） |
@@ -138,7 +152,7 @@ STUDYAGENT_RETRIES=1      # 默认 2；慢模型可减少重试次数
 
 REPL 等待模型时会每秒刷新 `… 正在等待模型响应（Ns）`；`/tools` 直接列出注册的工具，不调用模型，适合确认工具是否已加载。本地 27B 模型单轮 20–30 秒属正常，首次加载可能更久。
 
-环境变量：`STUDYAGENT_OFFLINE=1`（强制离线）、`STUDYAGENT_DEFAULT_MODEL`（默认模型）、`STUDYAGENT_MODEL`（旧配置，兼容）、`STUDYAGENT_DB`、`STUDYAGENT_LOG`、`STUDYAGENT_MAX_STEPS`、`STUDYAGENT_TEMPERATURE`、`STUDYAGENT_TIMEOUT`、`STUDYAGENT_RETRIES`、`STUDYAGENT_LOG_ECHO`。RAG：`STUDYAGENT_MATERIALS`、`STUDYAGENT_EMBED_BASE_URL`、`STUDYAGENT_EMBED_MODEL`、`STUDYAGENT_EMBED_DIM`、`STUDYAGENT_EMBED_API_KEY`、`STUDYAGENT_EMBED_TIMEOUT`、`STUDYAGENT_RAG_THRESHOLD`（默认 0.73）、`STUDYAGENT_RAG_TOP_K`、`STUDYAGENT_RAG_CANDIDATES`（默认 30）、`STUDYAGENT_RERANK`（默认 1）。
+环境变量：`STUDYAGENT_OFFLINE=1`（强制离线）、`STUDYAGENT_DEFAULT_MODEL`（默认模型）、`STUDYAGENT_MODEL`（旧配置，兼容）、`STUDYAGENT_DB`、`STUDYAGENT_LOG`、`STUDYAGENT_ATTACHMENTS`（附件缓存目录）、`STUDYAGENT_CAPABILITIES`（能力表路径）、`STUDYAGENT_MAX_STEPS`、`STUDYAGENT_TEMPERATURE`、`STUDYAGENT_TIMEOUT`、`STUDYAGENT_RETRIES`、`STUDYAGENT_LOG_ECHO`。RAG：`STUDYAGENT_MATERIALS`、`STUDYAGENT_EMBED_BASE_URL`、`STUDYAGENT_EMBED_MODEL`、`STUDYAGENT_EMBED_DIM`、`STUDYAGENT_EMBED_API_KEY`、`STUDYAGENT_EMBED_TIMEOUT`、`STUDYAGENT_RAG_THRESHOLD`（默认 0.73）、`STUDYAGENT_RAG_TOP_K`、`STUDYAGENT_RAG_CANDIDATES`（默认 30）、`STUDYAGENT_RERANK`（默认 1）。
 
 ## 3. 目录结构
 
@@ -148,21 +162,25 @@ app/web/static/data/tools.json  工具展示文案（标题/说明/示例提示�
 app/web/        Web 表现层：server.py(API)、session.py(会话池/历史)、schemas.py(封套)、
                 tools_catalog.py(tools.json)、bootstrap.py、static/
 agent/          编排层：loop.py(主循环)、llm_client.py(OpenAI/脚本客户端)、
+                capabilities.py(模型能力表/探测)、attachments.py(附件上下文)、
                 prompts.py(系统提示)、context.py(跨轮槽位)、timeparse.py(中文时间)
 tools/          工具层（LLM 唯一可见的能力边界）：registry.py、models.py(封套/校验)、dates.py、
                 assignments.py、create_assignment.py、update_assignment.py、delete_assignment.py、
                 tasks.py、create_task.py、update_task.py、delete_task.py、plan.py、materials.py
 services/       业务层：assignment_service(CRUD)、task_service(去重/CRUD/审计)、plan_service(排期)、
-                change_service(change_audit)、material_service(RAG 检索)、embedding_client
+                change_service(change_audit)、material_service(RAG 检索)、embedding_client、
+                attachment_service(附件校验/提取/缓存)
 repositories/   数据访问层：db.py(连接/事务/WAL、schema/种子/migration)、history_repo.py(Web 历史)
 safety/         安全横切：confirmation.py(确认闸门/判定表)、injection.py(注入检测/数据标注)、policy.py(白名单/参数策略)
 observability/  可观测横切：logger.py(JSONL 事件)、trace.py(trace_id/turn_id/step)
-data/           schema.sql、seed.sql、rag_schema.sql、study.db（运行期生成；含 web_sessions 历史表）
+data/           schema.sql、seed.sql、rag_schema.sql、study.db（运行期生成；含 web_sessions/attachment 表）
+                attachments/（运行期生成：originals/extracted/images/.tmp）
+config/         model_capabilities.json（模型能力表）
 scripts/        init_db.py、run_eval.py、index_materials.py、eval_retrieval.py
 eval/           cases.jsonl（42 条）、retrieval_cases.jsonl（15 条）、fake_llm.py（离线规则模型）、report.py（Markdown 报告）
-tests/          pytest 88 条
+tests/          pytest 96 条（附件相关 7 条）
 materials/      课程资料（4 篇样例，可替换）
-docs/           需求分析.md、系统设计.md、Web界面设计.md、RAG方案.md、索引页、评估报告.md、真实模型测试记录.md、设计图.drawio、img/
+docs/           需求分析.md、系统设计.md、Web界面设计.md、RAG方案.md、附件上传设计.md、索引页、评估报告.md、真实模型测试记录.md、设计图.drawio、img/
 ```
 
 依赖方向严格单向：`app → agent → tools → services → repositories`；`safety/observability` 只被调用，不反向依赖业务包。
@@ -179,7 +197,7 @@ docs/           需求分析.md、系统设计.md、Web界面设计.md、RAG方�
 ## 5. 测试与评估
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest                                   # 88 条单元/契约测试
+.\.venv\Scripts\python.exe -m pytest                                   # 96 条单元/契约测试
 .\.venv\Scripts\python.exe scripts\run_eval.py                         # 42 条端到端用例
 .\.venv\Scripts\python.exe scripts\run_eval.py --write-docs            # 生成 docs\评估报告.md
 .\.venv\Scripts\python.exe scripts\eval_retrieval.py                   # 15 条检索评估；嵌入服务未启动时加 --no-embed，失败会自动降级
@@ -192,9 +210,10 @@ docs/           需求分析.md、系统设计.md、Web界面设计.md、RAG方�
 
 ## 7. 文档
 
-- `docs/需求分析.md`：需求基线（F01–F10、UC-01..03、NFR、附录 A 追溯矩阵），附用例图（图 1）。
+- `docs/需求分析.md`：需求基线（F01–F11、UC-01..03、NFR、附录 A 追溯矩阵），附用例图（图 1）。
 - `docs/系统设计.md`：架构、模块编号（M1xx–M8xx）、数据/接口/安全/测试设计、RAG 摘要（第 11 章），附图 2–图 6。
 - `docs/RAG方案.md`：资料检索升级为向量 + BM25 + 双字词混合检索的方案（已实现，含阈值与实测指标）。
+- `docs/附件上传设计.md`：附件类型/限制/缓存、模型能力表与探测、Web/CLI 接口与安全边界。
 - `docs/需求分析与系统设计.md`：旧版索引页，只做导航，正文已拆分到上面两份。
 - `docs/评估报告.md`：42 条用例的通过情况与轨迹。
 - `AI_DEV_LOG.md`：AI 参与开发的过程记录、偏差与修复。

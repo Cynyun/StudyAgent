@@ -83,3 +83,31 @@ CREATE TABLE IF NOT EXISTS web_sessions (
   updated_at     TEXT    NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_web_sessions_active ON web_sessions (last_active DESC);
+
+-- 附件内容寻址缓存：同一 SHA-256 只提取一次；文件存放在 data/attachments/
+CREATE TABLE IF NOT EXISTS attachment_files (
+  sha256         TEXT    PRIMARY KEY,
+  filename       TEXT    NOT NULL,
+  mime           TEXT    NOT NULL,
+  size           INTEGER NOT NULL,
+  kind           TEXT    NOT NULL CHECK (kind IN ('text','pdf','docx','image')),
+  original_path  TEXT    NOT NULL,
+  extracted_path TEXT,
+  char_count     INTEGER,
+  page_count     INTEGER,
+  created_at     TEXT    NOT NULL,
+  last_used_at   TEXT    NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_attachment_files_sha256
+  ON attachment_files (sha256);
+
+-- 会话与附件的关联；同一文件在不同会话复用缓存，但关联独立。
+CREATE TABLE IF NOT EXISTS session_attachments (
+  id          TEXT PRIMARY KEY,
+  session_id  TEXT NOT NULL,
+  sha256      TEXT NOT NULL REFERENCES attachment_files(sha256),
+  created_at  TEXT NOT NULL,
+  UNIQUE (session_id, sha256)
+);
+CREATE INDEX IF NOT EXISTS idx_session_attachments_session
+  ON session_attachments (session_id);

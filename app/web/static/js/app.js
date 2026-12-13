@@ -57,6 +57,13 @@ const dom = {
   input: document.getElementById("composer-input"),
   sendBtn: document.getElementById("send-btn"),
   charCount: document.getElementById("char-count"),
+  attachmentTray: document.getElementById("attachment-tray"),
+  attachmentInput: document.getElementById("attachment-input"),
+  attachBtn: document.getElementById("attach-btn"),
+  attachmentConfirmDialog: document.getElementById("attachment-confirm-dialog"),
+  attachmentConfirmBody: document.getElementById("attachment-confirm-body"),
+  attachmentConfirmSubmit: document.getElementById("attachment-confirm-submit"),
+  attachmentConfirmCancel: document.getElementById("attachment-confirm-cancel"),
   toolList: document.getElementById("tool-list"),
   historyList: document.getElementById("history-list"),
   historyRefresh: document.getElementById("history-refresh"),
@@ -117,6 +124,11 @@ const state = {
   models: [],
   model: "",
   modelsAvailable: false,
+  attachments: [],
+  attachmentUploading: false,
+  pasteQueue: [],
+  attachmentConfirmView: null,
+  attachmentConfirmResolve: null,
   history: { sessions: [], recent_tasks: [], stats: null },
   historyDetail: null,
   historyLastUser: "",
@@ -393,6 +405,8 @@ async function init() {
   applyTheme(getStoredTheme(), { persist: false });
   initPanels();
   initResizers();
+  renderAttachments();
+  updateAttachState();
   updateComposerState();
   await checkHealth();
   try {
@@ -516,6 +530,7 @@ async function chooseModel(target) {
     const data = await api.setModel(state.sessionId, target);
     const model = data.model || target;
     setModelValue(model);
+    await refreshAttachmentCapability();
     toast("已切换模型：" + model, "ok");
   } catch (err) {
     toast(err instanceof ApiError ? err.message : "切换模型失败", "warn");
@@ -907,6 +922,240 @@ function formatToday(iso) {
   return `${iso} ${formatDay(iso).split(" ")[1] || ""}`;
 }
 
+/* ------------------------------------------------------------ 附件 */
+function attachmentCounts() {
+  return state.attachments.reduce(
+    (acc, item) => {
+      if (item.kind === "image") acc.images += 1;
+      else acc.texts += 1;
+      return acc;
+    },
+    { texts: 0, images: 0 },
+  );
+}
+
+const PASTE_MIME_EXT = {
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/webp": "webp",
+  "image/gif": "gif",
+  "image/bmp": "bmp",
+  "image/tiff": "tiff",
+  "application/pdf": "pdf",
+  "text/plain": "txt",
+  "text/markdown": "md",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+};
+
+function pastedFile(file) {
+  const name = String(file.name || "").trim();
+  if (name) return file;
+  const type = String(file.type || "application/octet-stream");
+  const ext = PASTE_MIME_EXT[type.toLowerCase()] || "bin";
+  const stamp = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14);
+  return new File([file], `paste-${stamp}.${ext}`, {
+    type,
+    lastModified: file.lastModified || Date.now(),
+  });
+}
+
+function clipboardFiles(event) {
+  const data = event.clipboardData;
+  if (!data) return [];
+  const files = [];
+  for (const item of Array.from(data.items || [])) {
+    if (item.kind !== "file") continue;
+    const file = item.getAsFile();
+    if (file) files.push(pastedFile(file));
+  }
+  if (!files.length) {
+    for (const file of Array.from(data.files || [])) files.push(pastedFile(file));
+  }
+  return files;
+}
+
+function handlePaste(event) {
+  const files = clipboardFiles(event);
+  if (!files.length) return;
+  event.preventDefault();
+  if (state.busy || state.attachmentUploading) {
+    state.pasteQueue.push(...files);
+    toast("已加入附件队列，当前任务结束后上传", "ok");
+    return;
+  }
+  toast(`已从剪贴板添加 ${files.length} 个附件`, "ok");
+  uploadFiles(files);
+}
+
+function drainPasteQueue() {
+  if (state.busy || state.attachmentUploading || !state.pasteQueue.length) return;
+  const files = state.pasteQueue.splice(0);
+  setTimeout(() => uploadFiles(files), 0);
+}
+
+function attachmentSubText(item) {
+  if (item.kind === "image") {
+    return item.sendable === false ? "当前模型不可发送" : "图片 · 多模态";
+  }
+  const bits = [`${Number(item.char_count || 0)} 字`];
+  if (item.page_count) bits.push(`${item.page_count} 页`);
+  return bits.join(" · ");
+}
+
+function renderAttachments() {
+  dom.attachmentTray.replaceChildren();
+  dom.attachmentTray.hidden = state.attachments.length === 0;
+  for (const item of state.attachments) {
+    const chip = el("div", "attachment-chip");
+    if (item.sendable === false) chip.classList.add("is-unsupported");
+    chip.title = item.filename || "附件";
+    if (item.kind === "image" && item.preview_url) {
+      const image = document.createElement("img");
+      image.className = "attachment-thumb";
+      image.src = item.preview_url;
+      image.alt = item.filename || "图片";
+      image.loading = "lazy";
+      chip.appendChild(image);
+    } else {
+      const ext = String(item.filename || "").split(".").pop().toUpperCase().slice(0, 4) || "FILE";
+      chip.appendChild(el("span", "attachment-file-icon", ext));
+    }
+    const meta = el("div", "attachment-meta");
+    meta.appendChild(el("span", "attachment-name", item.filename || "附件"));
+    const sub = el("span", "attachment-sub", attachmentSubText(item));
+    if (item.sendable === false) sub.classList.add("is-warn");
+    meta.appendChild(sub);
+    chip.appendChild(meta);
+    const remove = el("button", "attachment-remove", "×");
+    remove.type = "button";
+    remove.setAttribute("aria-label", `移除附件 ${item.filename || ""}`);
+    remove.addEventListener("click", () => removeAttachment(item.attachment_id));
+    chip.appendChild(remove);
+    dom.attachmentTray.appendChild(chip);
+  }
+  updateComposerState();
+}
+
+function askLargeAttachment(view) {
+  state.attachmentConfirmView = view;
+  dom.attachmentConfirmBody.textContent =
+    `${view.filename} 提取出 ${Number(view.char_count || 0)} 字，超过 1000 字。` +
+    "继续加入本轮模型上下文可能占用较多 Token；文件仍会保留在本地缓存。";
+  dom.attachmentConfirmDialog.showModal();
+  return new Promise((resolve) => {
+    state.attachmentConfirmResolve = resolve;
+  });
+}
+
+function resolveAttachmentConfirm(value) {
+  const resolve = state.attachmentConfirmResolve;
+  state.attachmentConfirmResolve = null;
+  state.attachmentConfirmView = null;
+  if (dom.attachmentConfirmDialog.open) dom.attachmentConfirmDialog.close();
+  if (resolve) resolve(Boolean(value));
+}
+
+async function uploadFiles(fileList) {
+  if (state.busy || state.attachmentUploading) return;
+  const files = Array.from(fileList || []);
+  if (!files.length) return;
+  if (!state.sessionId) {
+    try {
+      await ensureSession();
+    } catch (err) {
+      showFatal(err);
+      return;
+    }
+  }
+  state.attachmentUploading = true;
+  updateAttachState();
+  try {
+    for (const file of files) {
+      try {
+        const view = await api.uploadAttachment(state.sessionId, file);
+        if (view.requires_confirmation) {
+          const ok = await askLargeAttachment(view);
+          if (!ok) continue;
+          view.large_ack = true;
+        }
+        if (state.attachments.some((item) => item.attachment_id === view.attachment_id)) {
+          toast("这个附件已经添加过了", "warn");
+          continue;
+        }
+        const counts = attachmentCounts();
+        if (view.kind === "image" && counts.images >= 10) {
+          toast("单条消息最多 10 张图片", "warn");
+          await api.deleteAttachment(state.sessionId, view.attachment_id).catch(() => {});
+          continue;
+        }
+        if (view.kind !== "image" && counts.texts >= 5) {
+          toast("单条消息最多 5 个文本附件", "warn");
+          await api.deleteAttachment(state.sessionId, view.attachment_id).catch(() => {});
+          continue;
+        }
+        state.attachments.push(view);
+        renderAttachments();
+        if (view.kind === "image" && view.sendable === false) {
+          toast(view.capability_message || "当前模型不支持图片，图片已保存但不会发送", "warn");
+        }
+      } catch (err) {
+        toast(err instanceof ApiError ? err.message : "上传附件失败", "error");
+      }
+    }
+  } finally {
+    state.attachmentUploading = false;
+    updateAttachState();
+    dom.attachmentInput.value = "";
+    drainPasteQueue();
+  }
+}
+
+async function removeAttachment(attachmentId) {
+  if (!attachmentId || state.attachmentUploading) return;
+  try {
+    await api.deleteAttachment(state.sessionId, attachmentId);
+  } catch (err) {
+    if (!(err instanceof ApiError && err.code === "E_ATTACHMENT_NOT_FOUND")) {
+      toast(err instanceof ApiError ? err.message : "移除附件失败", "warn");
+      return;
+    }
+  }
+  state.attachments = state.attachments.filter((item) => item.attachment_id !== attachmentId);
+  renderAttachments();
+}
+
+function clearAttachments() {
+  state.attachments = [];
+  renderAttachments();
+}
+
+async function refreshAttachmentCapability() {
+  if (!state.sessionId) return;
+  if (!state.attachments.some((item) => item.kind === "image")) return;
+  try {
+    const capability = await api.imageCapability(state.sessionId);
+    for (const item of state.attachments) {
+      if (item.kind !== "image") continue;
+      item.sendable = Boolean(capability.sendable);
+      item.capability_message = capability.message || null;
+    }
+    renderAttachments();
+    if (!capability.sendable) {
+      toast(capability.message || "当前模型不支持图片", "warn");
+    }
+  } catch {
+    /* 能力刷新失败不阻塞切换模型 */
+  }
+}
+
+function updateAttachState() {
+  const busy = state.busy || state.attachmentUploading;
+  dom.attachBtn.disabled = busy;
+  dom.attachmentInput.disabled = busy;
+  dom.attachmentConfirmSubmit.disabled = false;
+  updateComposerState();
+}
+
 /* ------------------------------------------------------------ 发送 */
 async function sendMessage(text, { appendUser = true, retryNode = null } = {}) {
   if (state.busy) return;
@@ -926,12 +1175,28 @@ async function sendMessage(text, { appendUser = true, retryNode = null } = {}) {
     }
   }
 
+  const pendingAttachments = [...state.attachments];
+  if (pendingAttachments.some((item) => item.sendable === false)) {
+    toast("当前模型不支持其中一张图片，请切换模型或移除该图片", "warn");
+    return;
+  }
+  if (state.attachmentUploading) {
+    toast("附件仍在上传，请稍候", "warn");
+    return;
+  }
+
   if (retryNode) retryNode.remove();
   state.busy = true;
   state.phase = "thinking";
   setComposerValue("");
   if (appendUser) {
-    appendMessage({ role: "user", text: clean, tool_events: [], plan: null });
+    appendMessage({
+      role: "user",
+      text: clean,
+      tool_events: [],
+      plan: null,
+      attachments: pendingAttachments,
+    });
   }
   updateEmptyState();
   setBusyUI(true);
@@ -939,8 +1204,13 @@ async function sendMessage(text, { appendUser = true, retryNode = null } = {}) {
   startPolling();
 
   try {
-    const turn = await api.sendMessage(state.sessionId, clean);
+    const attachmentIds = pendingAttachments.map((item) => item.attachment_id);
+    const ackIds = pendingAttachments
+      .filter((item) => item.large_ack)
+      .map((item) => item.attachment_id);
+    const turn = await api.sendMessage(state.sessionId, clean, attachmentIds, ackIds);
     stopPolling();
+    clearAttachments();
     appendTurn(turn, { withPlan: true });
     if (turn.pending_change !== undefined) {
       state.pendingChange = turn.pending_change || null;
@@ -962,6 +1232,7 @@ async function sendMessage(text, { appendUser = true, retryNode = null } = {}) {
     renderStatus({ phase: "idle", busy: false });
     focusInput();
     refreshSessionMeta();
+    drainPasteQueue();
   }
 }
 
@@ -1037,6 +1308,8 @@ function appendRetryCard(text, message) {
 
 async function handleSessionLost(text) {
   clearStoredSession();
+  clearAttachments();
+  state.pasteQueue = [];
   state.sessionId = null;
   toast("会话已过期，已新建会话", "warn");
   try {
@@ -1310,6 +1583,8 @@ async function resetConversation() {
   try {
     const view = await api.reset(state.sessionId);
     storeSession(view.session_id);
+    clearAttachments();
+    state.pasteQueue = [];
     applySession(view.session_id, view);
     dom.resetDialog.close();
     toast("已把当前对话归档到历史，并开始新对话；待办没有被删除", "ok");
@@ -1404,13 +1679,19 @@ function updateCharCount() {
 
 function updateComposerState() {
   const length = dom.input.value.trim().length;
-  dom.sendBtn.disabled = state.busy || length === 0 || dom.input.value.length > 2000;
+  const unsupported = state.attachments.some((item) => item.sendable === false);
+  dom.sendBtn.disabled =
+    state.busy ||
+    state.attachmentUploading ||
+    unsupported ||
+    length === 0 ||
+    dom.input.value.length > 2000;
 }
 
 function setBusyUI(busy) {
   dom.input.disabled = busy;
   dom.sendBtn.textContent = busy ? "处理中…" : "发送";
-  updateComposerState();
+  updateAttachState();
   updateModelSelectState();
   if (dom.pendingChangeConfirm) dom.pendingChangeConfirm.disabled = busy;
   if (dom.pendingChangeCancel) dom.pendingChangeCancel.disabled = busy;
@@ -1487,6 +1768,27 @@ function bindEvents() {
   dom.composer.addEventListener("submit", (event) => {
     event.preventDefault();
     sendMessage(dom.input.value);
+  });
+
+  dom.attachBtn.addEventListener("click", () => dom.attachmentInput.click());
+  dom.attachmentInput.addEventListener("change", () => uploadFiles(dom.attachmentInput.files));
+  dom.input.addEventListener("paste", handlePaste);
+  dom.attachmentConfirmSubmit.addEventListener("click", () => resolveAttachmentConfirm(true));
+  dom.attachmentConfirmCancel.addEventListener("click", () => resolveAttachmentConfirm(false));
+  dom.attachmentConfirmDialog.addEventListener("close", () => {
+    if (state.attachmentConfirmResolve) resolveAttachmentConfirm(false);
+  });
+  dom.composer.addEventListener("dragover", (event) => {
+    if (![...(event.dataTransfer?.types || [])].includes("Files")) return;
+    event.preventDefault();
+    dom.composer.classList.add("is-dragover");
+  });
+  dom.composer.addEventListener("dragleave", () => dom.composer.classList.remove("is-dragover"));
+  dom.composer.addEventListener("drop", (event) => {
+    if (!event.dataTransfer?.files?.length) return;
+    event.preventDefault();
+    dom.composer.classList.remove("is-dragover");
+    uploadFiles(event.dataTransfer.files);
   });
 
   dom.input.addEventListener("input", () => {

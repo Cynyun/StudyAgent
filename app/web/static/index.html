@@ -165,8 +165,13 @@
             </div>
           </div>
 
+          <div class="attachment-tray" id="attachment-tray" aria-live="polite" hidden></div>
+
           <form class="composer" id="composer" autocomplete="off">
             <label class="sr-only" for="composer-input">输入消息</label>
+            <input class="sr-only" id="attachment-input" type="file" multiple
+              accept=".txt,.md,.markdown,.csv,.json,.log,.yaml,.yml,.py,.js,.ts,.tsx,.jsx,.java,.c,.h,.cpp,.hpp,.cs,.go,.rs,.sql,.sh,.toml,.ini,.cfg,.tex,.pdf,.docx,.png,.jpg,.jpeg,.webp" />
+            <button class="attach-btn" id="attach-btn" type="button" aria-label="添加附件" title="添加附件（最多 5 个文本 / 10 张图片）">📎</button>
             <textarea id="composer-input" rows="1" maxlength="2000" enterkeyhint="send"
               placeholder="问点什么，或让我帮你排计划…"></textarea>
             <div class="composer-side">
@@ -174,7 +179,7 @@
               <button class="btn btn-primary send-btn" id="send-btn" type="submit">发送</button>
             </div>
           </form>
-          <p class="composer-hint">Enter 发送 · Shift+Enter 换行</p>
+          <p class="composer-hint">Enter 发送 · Shift+Enter 换行 · 可直接 Ctrl+V 粘贴图片/文件</p>
         </div>
       </main>
     </div>
@@ -260,6 +265,17 @@
       <div class="overview-list" id="overview-list" role="list"></div>
       <div class="dialog-actions">
         <button class="btn btn-ghost" id="overview-cancel" type="button">关闭</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog class="dialog" id="attachment-confirm-dialog" aria-labelledby="attachment-confirm-title">
+    <div class="dialog-card">
+      <h2 id="attachment-confirm-title">附件较长，是否继续？</h2>
+      <p class="dialog-desc" id="attachment-confirm-body"></p>
+      <div class="dialog-actions">
+        <button class="btn btn-ghost" id="attachment-confirm-cancel" type="button">取消</button>
+        <button class="btn btn-primary" id="attachment-confirm-submit" type="button">仍然加入</button>
       </div>
     </div>
   </dialog>

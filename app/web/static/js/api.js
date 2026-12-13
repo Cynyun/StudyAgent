@@ -82,6 +82,47 @@ async function request(path, { method = "GET", body, sessionId, timeoutMs = DEFA
   return payload.data;
 }
 
+async function uploadAttachment(sessionId, file) {
+  const form = new FormData();
+  form.append("file", file, file.name || "attachment");
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 60000);
+  let response;
+  try {
+    response = await fetch(API_BASE + `/sessions/${encodeURIComponent(sessionId)}/attachments`, {
+      method: "POST",
+      headers: { "X-Session-Id": sessionId },
+      body: form,
+      signal: controller.signal,
+      credentials: "omit",
+      cache: "no-store",
+    });
+  } catch (err) {
+    clearTimeout(timer);
+    if (err && err.name === "AbortError") {
+      throw new ApiError("E_TIMEOUT", "上传超时，请重试", 0);
+    }
+    throw new ApiError("E_NETWORK", "无法连接本地服务，请确认 StudyAgent 仍在运行", 0);
+  }
+  clearTimeout(timer);
+  let payload = null;
+  try {
+    payload = await response.json();
+  } catch {
+    payload = null;
+  }
+  if (!response.ok || !payload || payload.ok === false) {
+    const error = (payload && payload.error) || {};
+    throw new ApiError(
+      error.code || `E_HTTP_${response.status}`,
+      error.message || `上传失败（HTTP ${response.status}）`,
+      response.status,
+      error.field || null,
+    );
+  }
+  return payload.data;
+}
+
 export const api = {
   health: () => request("/health"),
   tools: () => request("/tools"),
@@ -101,12 +142,24 @@ export const api = {
       body: { model },
     }),
   getState: (sid) => request(`/sessions/${encodeURIComponent(sid)}/state`, { sessionId: sid }),
-  sendMessage: (sid, text) =>
+  imageCapability: (sid) =>
+    request(`/sessions/${encodeURIComponent(sid)}/capability`, { sessionId: sid }),
+  sendMessage: (sid, text, attachmentIds = [], largeTextAckIds = []) =>
     request(`/sessions/${encodeURIComponent(sid)}/messages`, {
       method: "POST",
       sessionId: sid,
-      body: { text },
+      body: {
+        text,
+        attachment_ids: attachmentIds,
+        large_text_ack_ids: largeTextAckIds,
+      },
     }),
+  uploadAttachment: (sid, file) => uploadAttachment(sid, file),
+  deleteAttachment: (sid, attachmentId) =>
+    request(
+      `/sessions/${encodeURIComponent(sid)}/attachments/${encodeURIComponent(attachmentId)}`,
+      { method: "DELETE", sessionId: sid },
+    ),
   confirm: (sid, planId, planHash) =>
     request(`/sessions/${encodeURIComponent(sid)}/plans/${encodeURIComponent(planId)}/confirm`, {
       method: "POST",
